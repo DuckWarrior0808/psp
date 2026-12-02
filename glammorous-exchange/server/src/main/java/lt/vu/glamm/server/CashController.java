@@ -1,0 +1,96 @@
+package lt.vu.glamm.server;
+
+import static lt.vu.glamm.server.AuthController.problem;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.Currency;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@Profile("postgres")
+@RequestMapping("/api/v1")
+class CashController {
+    private static final Pattern AMOUNT = Pattern.compile("[0-9]{1,12}(?:\\.[0-9]{1,8})?");
+    private static final Pattern KEY = Pattern.compile("[!-~]{1,128}");
+    private final AuthService auth;
+    private final CashService cash;
+
+    CashController(AuthService auth, CashService cash) {
+        this.auth = auth;
+        this.cash = cash;
+    }
+
+    @PostMapping("/cash-transfers")
+    ResponseEntity<?> transfer(@RequestHeader(name = "Authorization", required = false) String authorization,
+                               @RequestHeader(name = "Idempotency-Key", required = false) String key,
+                               @RequestBody TransferRequest request) {
+        var account = auth.authenticate(authorization);
+        if (account == null) {
+            return problem(HttpStatus.UNAUTHORIZED, "INVALID_SESSION", "A valid bearer token is required.");
+        }
+        if (account.accountType() != AuthController.AccountType.TRADER) {
+            return problem(HttpStatus.FORBIDDEN, "TRADER_REQUIRED", "Only traders can make cash transfers.");
+        }
+
+        String currency = normalizeCurrency(request.currency());
+        if (currency == null || request.direction() == null || request.amount() == null
+                || !AMOUNT.matcher(request.amount()).matches() || (key != null && !KEY.matcher(key).matches())) {
+            return problem(HttpStatus.BAD_REQUEST, "INVALID_TRANSFER", "Provide a direction, currency and positive decimal amount.");
+        }
+        var amount = new BigDecimal(request.amount());
+        if (amount.signum() <= 0) {
+            return problem(HttpStatus.BAD_REQUEST, "INVALID_TRANSFER", "The amount must be positive.");
+        }
+
+        var result = cash.transfer(account.id(), currency, request.direction(), amount, key);
+        if (result.conflict() != null) {
+            return problem(HttpStatus.CONFLICT, result.conflict(),
+                    switch (result.conflict()) {
+                        case "INSUFFICIENT_FUNDS" -> "The withdrawal exceeds the available balance.";
+                        default -> "The key is already associated with a different transfer.";
+                    });
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(result.entry());
+    }
+
+    @GetMapping("/portfolio")
+    ResponseEntity<?> portfolio(@RequestHeader(name = "Authorization", required = false) String authorization) {
+        var account = auth.authenticate(authorization);
+        if (account == null) {
+            return problem(HttpStatus.UNAUTHORIZED, "INVALID_SESSION", "A valid bearer token is required.");
+        }
+        return ResponseEntity.ok(new Portfolio(cash.balances(account.id())));
+    }
+
+    private static String normalizeCurrency(String value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Currency.getInstance(value.strip().toUpperCase(Locale.ROOT)).getCurrencyCode();
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    enum Direction { DEPOSIT, WITHDRAWAL }
+
+    record TransferRequest(Direction direction, String amount, String currency) {}
+    record Entry(UUID id, Direction direction, String amount, String currency, OffsetDateTime createdAt) {}
+    record Balance(String currency, String available, String reserved) {}
+    record Portfolio(List<Balance> cash) {}
+}
+

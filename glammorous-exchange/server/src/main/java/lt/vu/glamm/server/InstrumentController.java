@@ -1,0 +1,113 @@
+package lt.vu.glamm.server;
+
+import static lt.vu.glamm.server.AuthController.problem;
+
+import java.util.Currency;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@Profile("postgres")
+@RequestMapping("/api/v1/instruments")
+class InstrumentController {
+    private static final Pattern SYMBOL = Pattern.compile("[A-Z][A-Z0-9]{0,11}");
+    private static final Pattern KEY = Pattern.compile("[!-~]{1,128}");
+    private final AuthService auth;
+    private final InstrumentService instruments;
+    private final OrderBookService orderBooks;
+
+    InstrumentController(AuthService auth, InstrumentService instruments, OrderBookService orderBooks) {
+        this.auth = auth;
+        this.instruments = instruments;
+        this.orderBooks = orderBooks;
+    }
+
+    @PostMapping
+    ResponseEntity<?> issue(@RequestHeader(name = "Authorization", required = false) String authorization,
+                            @RequestHeader(name = "Idempotency-Key", required = false) String key,
+                            @RequestBody Issuance request) {
+        var account = auth.authenticate(authorization);
+        if (account == null) {
+            return problem(HttpStatus.UNAUTHORIZED, "INVALID_SESSION", "A valid bearer token is required.");
+        }
+        if (account.accountType() != AuthController.AccountType.COMPANY) {
+            return problem(HttpStatus.FORBIDDEN, "COMPANY_REQUIRED", "Only company accounts can issue shares.");
+        }
+
+        String symbol = normalizeCode(request.symbol());
+        String name = request.companyName() == null ? "" : request.companyName().strip();
+        String currency = normalizeCode(request.currency());
+        if (!SYMBOL.matcher(symbol).matches() || name.isEmpty() || name.length() > 120
+                || name.codePoints().anyMatch(Character::isISOControl) || !validCurrency(currency)
+                || request.initialShareQuantity() == null || request.initialShareQuantity() <= 0
+                || (key != null && !KEY.matcher(key).matches())) {
+            return problem(HttpStatus.BAD_REQUEST, "INVALID_ISSUANCE", "Provide a valid symbol, company name, currency and share quantity.");
+        }
+
+        var normalized = new Issuance(symbol, name, currency, request.initialShareQuantity());
+        var result = instruments.issue(account.id(), normalized, key);
+        if (result.conflict() != null) {
+            return problem(HttpStatus.CONFLICT, result.conflict(), "The symbol or idempotency key is already in use.");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(new IssuedInstrument(result.id()));
+    }
+
+    @GetMapping
+    ResponseEntity<?> list(@RequestHeader(name = "Authorization", required = false) String authorization,
+                           @RequestParam(name = "limit", defaultValue = "20") int limit,
+                           @RequestParam(name = "cursor", required = false) UUID cursor) {
+        if (auth.authenticate(authorization) == null) {
+            return problem(HttpStatus.UNAUTHORIZED, "INVALID_SESSION", "A valid bearer token is required.");
+        }
+        if (limit < 1 || limit > 100) {
+            return problem(HttpStatus.BAD_REQUEST, "INVALID_LIMIT", "Limit must be between 1 and 100.");
+        }
+        return ResponseEntity.ok(instruments.list(limit, cursor));
+    }
+
+    @GetMapping("/{id}/order-book")
+    ResponseEntity<?> orderBook(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                @PathVariable("id") UUID id) {
+        if (auth.authenticate(authorization) == null) {
+            return problem(HttpStatus.UNAUTHORIZED, "INVALID_SESSION", "A valid bearer token is required.");
+        }
+        var snapshot = orderBooks.read(id);
+        if (snapshot.isEmpty()) {
+            return problem(HttpStatus.NOT_FOUND, "INSTRUMENT_NOT_FOUND", "This instrument does not exist.");
+        }
+        return ResponseEntity.ok(snapshot.orElseThrow());
+    }
+
+
+    private static String normalizeCode(String input) {
+        return input == null ? "" : input.strip().toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean validCurrency(String currency) {
+        try {
+            Currency.getInstance(currency);
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
+    record Issuance(String symbol, String companyName, String currency, Long initialShareQuantity) {}
+    record IssuedInstrument(UUID id) {}
+    record Instrument(UUID id, String symbol, String companyName, String currency) {}
+    record Page(List<Instrument> items, UUID nextCursor) {}
+}
+
