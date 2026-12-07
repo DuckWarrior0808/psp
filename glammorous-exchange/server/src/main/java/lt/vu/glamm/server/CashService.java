@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -24,7 +25,7 @@ class CashService {
     @Transactional
     TransferResult transfer(UUID account, String currency, CashController.Direction direction,
                             BigDecimal amount, String key) {
-        jdbc.sql("SELECT id FROM accounts WHERE id = ? FOR UPDATE").param(account).query(UUID.class).single();
+        jdbc.sql("SELECT id FROM accounts WHERE id = ? FOR NO KEY UPDATE").param(account).query(UUID.class).single();
 
         if (key != null) {
             var existing = jdbc.sql("""
@@ -66,7 +67,21 @@ class CashService {
         return new TransferResult(created, null);
     }
 
-    List<CashController.Balance> balances(UUID account) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    CashController.Portfolio portfolio(UUID account) {
+        var holdings = jdbc.sql("""
+                SELECT i.id, i.symbol, b.available, b.reserved
+                FROM share_balances b JOIN instruments i ON i.id = b.instrument_id
+                WHERE b.account_id = ? AND (b.available > 0 OR b.reserved > 0)
+                ORDER BY i.symbol
+                """).param(account).query((row, index) -> new CashController.Holding(
+                        row.getObject("id", UUID.class), row.getString("symbol"),
+                        row.getLong("available"), row.getLong("reserved"))).list();
+        return new CashController.Portfolio(balances(account), holdings);
+    }
+
+
+    private List<CashController.Balance> balances(UUID account) {
         return jdbc.sql("SELECT currency, available, reserved FROM cash_balances WHERE account_id = ? ORDER BY currency")
                 .param(account).query((row, index) -> new CashController.Balance(row.getString("currency"),
                         decimal(row.getBigDecimal("available")), decimal(row.getBigDecimal("reserved")))).list();

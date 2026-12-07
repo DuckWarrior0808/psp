@@ -28,7 +28,7 @@ class AccountMigrationTest {
                           "--GLAMM_DB_USER=postgres", "--GLAMM_DB_PASSWORD=", "--server.port=0")) {
             var database = context.getBean(DataSource.class);
             var flyway = context.getBean(Flyway.class);
-            assertEquals("5", flyway.info().current().getVersion().getVersion());
+            assertEquals("10", flyway.info().current().getVersion().getVersion());
             assertEquals(0, flyway.migrate().migrationsExecuted);
 
             try (var connection = database.getConnection();
@@ -66,13 +66,14 @@ class AccountMigrationTest {
 
             var login = post(client, sessions, credentials.replace("new@", "NEW@"));
             assertEquals(201, login.statusCode(), login.body());
+            assertEquals("COMPANY", new tools.jackson.databind.ObjectMapper().readTree(login.body()).get("accountType").stringValue());
             assertEquals("no-store", login.headers().firstValue("Cache-Control").orElseThrow());
 
             var token = Pattern.compile("\"token\"\\s*:\\s*\"([A-Za-z0-9_-]{43})\"").matcher(login.body());
             if (!token.find()) {
                 throw new AssertionError("Login response did not contain a valid bearer token");
             }
-            verifyInstrumentApi(client, root, token.group(1), credentials);
+            verifyInstrumentApi(client, root, token.group(1), credentials, database);
             verifyOrderBook(client, root, token.group(1), database);
             var logout = HttpRequest.newBuilder(root.resolve("sessions/current"))
                     .header("Authorization", "Bearer " + token.group(1)).DELETE().build();
@@ -81,7 +82,7 @@ class AccountMigrationTest {
         }
     }
 
-    private static void verifyInstrumentApi(HttpClient client, URI root, String companyToken, String credentials)
+    private static void verifyInstrumentApi(HttpClient client, URI root, String companyToken, String credentials, DataSource database)
             throws Exception {
         var url = root.resolve("instruments");
         String issue = """
@@ -94,6 +95,7 @@ class AccountMigrationTest {
         assertEquals(201, post(client, root.resolve("accounts"),
                 trader.replace("}", ",\"accountType\":\"TRADER\"}")).statusCode());
         var login = post(client, root.resolve("sessions"), trader);
+        assertEquals("TRADER", new tools.jackson.databind.ObjectMapper().readTree(login.body()).get("accountType").stringValue());
         var token = Pattern.compile("\"token\"\\s*:\\s*\"([A-Za-z0-9_-]{43})\"").matcher(login.body());
         org.junit.jupiter.api.Assertions.assertTrue(token.find());
         assertEquals(403, postWithKey(client, url, token.group(1), "trader-issue", issue).statusCode());
@@ -110,6 +112,21 @@ class AccountMigrationTest {
         assertEquals(409, postWithKey(client, url, companyToken, "second", issue).statusCode());
         assertEquals(201, postWithKey(client, url, companyToken, "second", issue.replace("acme", "beta")).statusCode());
 
+        var portfolioParser = new tools.jackson.databind.ObjectMapper();
+        var portfolio = root.resolve("portfolio");
+        var holdings = portfolioParser.readTree(fetch(client, portfolio, companyToken).body()).get("shares");
+        assertEquals(2, holdings.size());
+        assertEquals("ACME", holdings.get(0).get("symbol").stringValue());
+        assertEquals(1000, holdings.get(0).get("available").asLong());
+        assertEquals(0, holdings.get(0).get("reserved").asLong());
+        assertEquals(portfolioParser.readTree(created.body()).get("id"), holdings.get(0).get("instrumentId"));
+        assertEquals(0, portfolioParser.readTree(fetch(client, portfolio, token.group(1)).body()).get("shares").size());
+
+        verifyOrderReservations(client, root, companyToken, token.group(1), holdings.get(1).get("instrumentId").stringValue());
+        verifyMatching(client, root, companyToken, token.group(1), holdings.get(1).get("instrumentId").stringValue());
+        verifyMarketOrders(client, root, companyToken, token.group(1), holdings.get(1).get("instrumentId").stringValue());
+        verifyTradeHistory(client, root, token.group(1), holdings.get(1).get("instrumentId").stringValue(), database);
+
         var page = fetch(client, root.resolve("instruments?limit=1"), token.group(1));
         assertEquals(200, page.statusCode(), page.body());
         var cursor = Pattern.compile("\"nextCursor\"\\s*:\\s*\"([a-f0-9-]+)\"").matcher(page.body());
@@ -118,6 +135,304 @@ class AccountMigrationTest {
         assertEquals(200, next.statusCode(), next.body());
         org.junit.jupiter.api.Assertions.assertTrue(page.body().contains("ACME") && next.body().contains("BETA")
                 || page.body().contains("BETA") && next.body().contains("ACME"), next.body());
+        verifyLiveUpdates(client, root, companyToken, token.group(1), holdings.get(1).get("instrumentId").stringValue());
+    }
+
+    private static void verifyOrderReservations(HttpClient client, URI root, String company, String trader, String instrument)
+            throws Exception {
+        var orders = root.resolve("orders");
+        var portfolio = root.resolve("portfolio");
+        var book = root.resolve("instruments/" + instrument + "/order-book");
+        var parser = new tools.jackson.databind.ObjectMapper();
+        String buy = """
+                {"instrumentId":"%s","side":"BUY","type":"LIMIT","quantity":2,"price":"5"}
+                """.formatted(instrument);
+        String sell = buy.replace("BUY", "SELL");
+
+        assertEquals(403, postWithKey(client, orders, company, "company-buy", buy).statusCode());
+        assertEquals(409, postWithKey(client, orders, trader, "trader-sell", sell).statusCode());
+
+        var submitted = postWithKey(client, orders, trader, "buy", buy);
+        assertEquals(201, submitted.statusCode(), submitted.body());
+        assertEquals(submitted.body(), postWithKey(client, orders, trader, "buy", buy).body());
+        assertEquals(409, postWithKey(client, orders, trader, "buy", buy.replace("\"5\"", "\"6\"")).statusCode());
+        assertEquals(409, postWithKey(client, orders, trader, "over-buy", buy.replace("\"5\"", "\"6\"")).statusCode());
+
+        var cash = parser.readTree(fetch(client, portfolio, trader).body()).get("cash").get(0);
+        assertEquals("10.25", cash.get("available").stringValue());
+        assertEquals("10", cash.get("reserved").stringValue());
+        assertEquals(2, parser.readTree(fetch(client, book, trader).body()).get("bids").get(0).get("quantity").asLong());
+
+        String buyId = parser.readTree(submitted.body()).get("id").stringValue();
+        assertEquals(404, cancelOrder(client, root, company, buyId));
+        assertEquals(204, cancelOrder(client, root, trader, buyId));
+        assertEquals(204, cancelOrder(client, root, trader, buyId));
+        cash = parser.readTree(fetch(client, portfolio, trader).body()).get("cash").get(0);
+        assertEquals("20.25", cash.get("available").stringValue());
+        assertEquals("0", cash.get("reserved").stringValue());
+
+        var sale = postWithKey(client, orders, company, "sell", sell);
+        assertEquals(201, sale.statusCode(), sale.body());
+        var holding = parser.readTree(fetch(client, portfolio, company).body()).get("shares").get(1);
+        assertEquals(998, holding.get("available").asLong());
+        assertEquals(2, holding.get("reserved").asLong());
+        assertEquals(409, postWithKey(client, orders, company, "oversell",
+                sell.replace("\"quantity\":2", "\"quantity\":999")).statusCode());
+        assertEquals(204, cancelOrder(client, root, company, parser.readTree(sale.body()).get("id").stringValue()));
+        var mine = fetch(client, orders, trader);
+        assertEquals(200, mine.statusCode(), mine.body());
+        var mineItems = parser.readTree(mine.body()).get("items");
+        assertEquals(1, mineItems.size());
+        assertEquals(buyId, mineItems.get(0).get("id").stringValue());
+        assertEquals("CANCELLED", mineItems.get(0).get("status").stringValue());
+        var companyItems = parser.readTree(fetch(client, orders, company).body()).get("items");
+        assertEquals(1, companyItems.size());
+        assertEquals("SELL", companyItems.get(0).get("side").stringValue());
+        holding = parser.readTree(fetch(client, portfolio, company).body()).get("shares").get(1);
+        assertEquals(1000, holding.get("available").asLong());
+        assertEquals(0, holding.get("reserved").asLong());
+        assertEquals(0, parser.readTree(fetch(client, book, trader).body()).get("asks").size());
+    }
+
+    private static void verifyMatching(HttpClient client, URI root, String company, String trader, String instrument)
+            throws Exception {
+        var orders = root.resolve("orders");
+        var book = root.resolve("instruments/" + instrument + "/order-book");
+        var portfolio = root.resolve("portfolio");
+        var parser = new tools.jackson.databind.ObjectMapper();
+        String sell = """
+                {"instrumentId":"%s","side":"SELL","type":"LIMIT","quantity":1,"price":"5"}
+                """.formatted(instrument);
+        var first = postWithKey(client, orders, company, "first-maker", sell);
+        assertEquals(201, first.statusCode(), first.body());
+        assertEquals(201, postWithKey(client, orders, company, "best-maker", sell.replace("\"5\"", "\"4\"")).statusCode());
+        var last = postWithKey(client, orders, company, "last-maker", sell.replace("\"quantity\":1", "\"quantity\":2"));
+        assertEquals(201, last.statusCode(), last.body());
+
+        String buy = sell.replace("SELL", "BUY").replace("\"quantity\":1", "\"quantity\":3").replace("\"5\"", "\"6\"");
+        var fill = postWithKey(client, orders, trader, "taker", buy);
+        assertEquals(201, fill.statusCode(), fill.body());
+        var filled = parser.readTree(fill.body());
+        assertEquals(3, filled.get("filledQuantity").asLong());
+        assertEquals("FILLED", filled.get("status").stringValue());
+        assertEquals(fill.body(), postWithKey(client, orders, trader, "taker", buy).body());
+
+        var remaining = parser.readTree(fetch(client, book, trader).body()).get("asks");
+        assertEquals(1, remaining.size());
+        assertEquals("5", remaining.get(0).get("price").stringValue());
+        assertEquals(1, remaining.get(0).get("quantity").asLong());
+        assertEquals(409, cancelOrder(client, root, company, parser.readTree(first.body()).get("id").stringValue()));
+        assertEquals(204, cancelOrder(client, root, company, parser.readTree(last.body()).get("id").stringValue()));
+
+        var buyer = parser.readTree(fetch(client, portfolio, trader).body());
+        assertEquals("6.25", buyer.get("cash").get(0).get("available").stringValue());
+        assertEquals("0", buyer.get("cash").get(0).get("reserved").stringValue());
+        assertEquals(3, buyer.get("shares").get(0).get("available").asLong());
+        var seller = parser.readTree(fetch(client, portfolio, company).body());
+        assertEquals("14", seller.get("cash").get(0).get("available").stringValue());
+        assertEquals(997, seller.get("shares").get(1).get("available").asLong());
+        assertEquals(0, seller.get("shares").get(1).get("reserved").asLong());
+
+        String bid = buy.replace("\"quantity\":3", "\"quantity\":1");
+        assertEquals(201, postWithKey(client, orders, trader, "resting-bid", bid).statusCode());
+        var sellFill = postWithKey(client, orders, company, "sell-taker", sell);
+        assertEquals(201, sellFill.statusCode(), sellFill.body());
+        assertEquals("FILLED", parser.readTree(sellFill.body()).get("status").stringValue());
+        buyer = parser.readTree(fetch(client, portfolio, trader).body());
+        assertEquals("0.25", buyer.get("cash").get(0).get("available").stringValue());
+        assertEquals(4, buyer.get("shares").get(0).get("available").asLong());
+    }
+
+    private static void verifyMarketOrders(HttpClient client, URI root, String company, String trader, String instrument)
+            throws Exception {
+        var orders = root.resolve("orders");
+        var book = root.resolve("instruments/" + instrument + "/order-book");
+        var portfolio = root.resolve("portfolio");
+        var parser = new tools.jackson.databind.ObjectMapper();
+
+        String marketBuy = """
+                {"instrumentId":"%s","side":"BUY","type":"MARKET","quantity":4}
+                """.formatted(instrument);
+        var empty = postWithKey(client, orders, trader, "empty-market", marketBuy);
+        assertEquals(201, empty.statusCode(), empty.body());
+        assertEquals(0, parser.readTree(empty.body()).get("filledQuantity").asLong());
+        assertEquals("CANCELLED", parser.readTree(empty.body()).get("status").stringValue());
+
+        String deposit = """
+                {"direction":"DEPOSIT","amount":"12.75","currency":"EUR"}
+                """;
+        assertEquals(201, postWithKey(client, root.resolve("cash-transfers"), trader, "market-deposit", deposit).statusCode());
+        String ask = """
+                {"instrumentId":"%s","side":"SELL","type":"LIMIT","quantity":2,"price":"5"}
+                """.formatted(instrument);
+        assertEquals(201, postWithKey(client, orders, company, "market-ask-one", ask).statusCode());
+        var higher = postWithKey(client, orders, company, "market-ask-two", ask.replace("\"5\"", "\"6\""));
+        assertEquals(201, higher.statusCode(), higher.body());
+
+        var fill = postWithKey(client, orders, trader, "market-buy", marketBuy);
+        assertEquals(201, fill.statusCode(), fill.body());
+        var result = parser.readTree(fill.body());
+        assertEquals(2, result.get("filledQuantity").asLong());
+        assertEquals("CANCELLED", result.get("status").stringValue());
+        assertEquals(fill.body(), postWithKey(client, orders, trader, "market-buy", marketBuy).body());
+        var buyer = parser.readTree(fetch(client, portfolio, trader).body());
+        assertEquals("3", buyer.get("cash").get(0).get("available").stringValue());
+        assertEquals("0", buyer.get("cash").get(0).get("reserved").stringValue());
+
+        var levels = parser.readTree(fetch(client, book, trader).body());
+        assertEquals(0, levels.get("bids").size());
+        assertEquals(1, levels.get("asks").size());
+        assertEquals("6", levels.get("asks").get(0).get("price").stringValue());
+
+        String bid = ask.replace("SELL", "BUY").replace("\"quantity\":2", "\"quantity\":1").replace("\"5\"", "\"3\"");
+        assertEquals(201, postWithKey(client, orders, trader, "market-resting-bid", bid).statusCode());
+        var sale = postWithKey(client, orders, company, "market-sell", marketBuy.replace("BUY", "SELL"));
+        assertEquals(201, sale.statusCode(), sale.body());
+        assertEquals(1, parser.readTree(sale.body()).get("filledQuantity").asLong());
+        assertEquals("CANCELLED", parser.readTree(sale.body()).get("status").stringValue());
+        var seller = parser.readTree(fetch(client, portfolio, company).body());
+        assertEquals(2, seller.get("shares").get(1).get("reserved").asLong());
+        assertEquals(204, cancelOrder(client, root, company, parser.readTree(higher.body()).get("id").stringValue()));
+        seller = parser.readTree(fetch(client, portfolio, company).body());
+        assertEquals(0, seller.get("shares").get(1).get("reserved").asLong());
+    }
+
+    private static void verifyTradeHistory(HttpClient client, URI root, String token, String instrument, DataSource database)
+            throws Exception {
+        try (var connection = database.getConnection(); var update = connection.prepareStatement("""
+                UPDATE trades
+                SET executed_at = CASE WHEN id = (SELECT min(id) FROM trades WHERE instrument_id = ?)
+                                      THEN TIMESTAMPTZ '2026-01-01 10:00:10+00'
+                                      ELSE TIMESTAMPTZ '2026-01-01 10:02:00+00' END
+                WHERE instrument_id = ?
+                """)) {
+            var id = java.util.UUID.fromString(instrument);
+            update.setObject(1, id);
+            update.setObject(2, id);
+            assertEquals(6, update.executeUpdate());
+        }
+
+        String path = "instruments/" + instrument + "/";
+        var parser = new tools.jackson.databind.ObjectMapper();
+        var page = fetch(client, root.resolve(path + "trades?limit=1"), token);
+        assertEquals(200, page.statusCode(), page.body());
+        var trades = parser.readTree(page.body());
+        assertEquals("EUR", trades.get("currency").stringValue());
+        assertEquals(1, trades.get("items").size());
+        assertEquals("3", trades.get("items").get(0).get("price").stringValue());
+        var next = fetch(client, root.resolve(path + "trades?limit=1&cursor=" + trades.get("nextCursor").stringValue()), token);
+        assertEquals(200, next.statusCode(), next.body());
+        assertEquals("5", parser.readTree(next.body()).get("items").get(0).get("price").stringValue());
+
+        String query = "vwap?from=2026-01-01T10:00:00Z&to=2026-01-01T10:03:00Z&interval=1m";
+        var response = fetch(client, root.resolve(path + query), token);
+        assertEquals(200, response.statusCode(), response.body());
+        var series = parser.readTree(response.body());
+        assertEquals("EUR", series.get("currency").stringValue());
+        var buckets = series.get("buckets");
+        assertEquals(2, buckets.size());
+        assertEquals("2026-01-01T10:00:00Z", buckets.get(0).get("start").stringValue());
+        assertEquals("4", buckets.get(0).get("vwap").stringValue());
+        assertEquals("2026-01-01T10:02:00Z", buckets.get(1).get("start").stringValue());
+        assertEquals(6, buckets.get(1).get("volume").asLong());
+        assertEquals("4.83333333", buckets.get(1).get("vwap").stringValue());
+
+        var exclusiveEnd = fetch(client, root.resolve(path + query.replace("10:03:00", "10:02:00")), token);
+        assertEquals(1, parser.readTree(exclusiveEnd.body()).get("buckets").size());
+        assertEquals(400, fetch(client, root.resolve(path + query.replace("interval=1m", "interval=1s")), token).statusCode());
+        assertEquals(404, fetch(client, root.resolve("instruments/" + java.util.UUID.randomUUID() + "/" + query), token).statusCode());
+    }
+
+    private static void verifyLiveUpdates(HttpClient client, URI root, String company, String trader, String instrument)
+            throws Exception {
+        var url = URI.create("ws://" + root.getAuthority() + "/api/v1/events");
+        var denied = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> client.newWebSocketBuilder().buildAsync(url, new LiveMessages())
+                        .get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(401, ((java.net.http.WebSocketHandshakeException) denied.getCause()).getResponse().statusCode());
+
+        var listener = new LiveMessages();
+        var socket = client.newWebSocketBuilder().header("Authorization", "Bearer " + trader)
+                .buildAsync(url, listener).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        try {
+            socket.sendText("""
+                    {"action":"subscribe","topic":"portfolio"}
+                    """, true).join();
+            assertEquals("subscribed", listener.next().get("type").stringValue());
+            var portfolio = listener.next();
+            assertEquals("portfolio", portfolio.get("type").stringValue());
+            assertEquals("0", portfolio.get("data").get("cash").get(0).get("available").stringValue());
+
+            socket.sendText("""
+                    {"action":"subscribe","topic":"order-book","instrumentId":"%s"}
+                    """.formatted(instrument), true).join();
+            assertEquals("subscribed", listener.next().get("type").stringValue());
+            var book = listener.next();
+            assertEquals("order-book", book.get("type").stringValue());
+            long revision = book.get("revision").asLong();
+            assertEquals(0, book.get("data").get("asks").size());
+
+            String sell = """
+                    {"instrumentId":"%s","side":"SELL","type":"LIMIT","quantity":1,"price":"9"}
+                    """.formatted(instrument);
+            assertEquals(201, postWithKey(client, root.resolve("orders"), company, "live-sell", sell).statusCode());
+            var updatedBook = listener.next();
+            assertEquals("order-book", updatedBook.get("type").stringValue());
+            assertEquals(revision + 1, updatedBook.get("revision").asLong());
+            assertEquals("9", updatedBook.get("data").get("asks").get(0).get("price").stringValue());
+
+            assertEquals(201, postWithKey(client, root.resolve("cash-transfers"), trader, "live-deposit", """
+                    {"direction":"DEPOSIT","amount":"2","currency":"EUR"}
+                    """).statusCode());
+            var updatedPortfolio = listener.next();
+            assertEquals("portfolio", updatedPortfolio.get("type").stringValue());
+            assertEquals("2", updatedPortfolio.get("data").get("cash").get(0).get("available").stringValue());
+
+            var logout = HttpRequest.newBuilder(root.resolve("sessions/current"))
+                    .header("Authorization", "Bearer " + trader).DELETE().build();
+            assertEquals(204, client.send(logout, HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(1008, listener.closed.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            socket.abort();
+        }
+    }
+
+    private static class LiveMessages implements java.net.http.WebSocket.Listener {
+        private final java.util.concurrent.BlockingQueue<String> messages = new java.util.concurrent.LinkedBlockingQueue<>();
+        private final java.util.concurrent.CompletableFuture<Integer> closed = new java.util.concurrent.CompletableFuture<>();
+        private final StringBuilder fragments = new StringBuilder();
+        private final tools.jackson.databind.ObjectMapper parser = new tools.jackson.databind.ObjectMapper();
+
+        @Override
+        public java.util.concurrent.CompletionStage<?> onText(java.net.http.WebSocket socket, CharSequence text, boolean last) {
+            fragments.append(text);
+            if (last) {
+                messages.add(fragments.toString());
+                fragments.setLength(0);
+            }
+            socket.request(1);
+            return null;
+        }
+
+        @Override
+        public java.util.concurrent.CompletionStage<?> onClose(java.net.http.WebSocket socket, int statusCode, String reason) {
+            closed.complete(statusCode);
+            return null;
+        }
+
+        tools.jackson.databind.JsonNode next() throws InterruptedException {
+            String message = messages.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            if (message == null) {
+                throw new AssertionError("WebSocket event timed out");
+            }
+            return parser.readTree(message);
+        }
+    }
+
+    private static int cancelOrder(HttpClient client, URI root, String owner, String orderId) throws Exception {
+        var request = HttpRequest.newBuilder(root.resolve("orders/" + orderId))
+                .header("Authorization", "Bearer " + owner).DELETE().build();
+        return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
     private static void verifyCashApi(HttpClient client, URI root, String companyToken, String traderToken)
@@ -194,6 +509,7 @@ class AccountMigrationTest {
 
             assertEquals(1, statement.executeUpdate("""
                     UPDATE exchange_orders SET status = 'CANCELLED' WHERE side = 'SELL' AND status = 'OPEN'
+                      AND instrument_id = (SELECT id FROM instruments WHERE symbol = 'ACME')
                     """));
             var updated = parser.readTree(fetch(client, uri, token).body());
             assertEquals(5, updated.get("revision").asLong());

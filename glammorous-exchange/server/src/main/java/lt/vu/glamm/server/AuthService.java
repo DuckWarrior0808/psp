@@ -39,9 +39,10 @@ class AuthService {
     }
 
     AuthController.Session login(String email, String password) {
-        var account = jdbc.sql("SELECT id, password_hash FROM accounts WHERE lower(email) = lower(?)")
+        var account = jdbc.sql("SELECT id, password_hash, account_type FROM accounts WHERE lower(email) = lower(?)")
                 .param(email)
-                .query((row, index) -> new StoredAccount(row.getObject("id", UUID.class), row.getString("password_hash")))
+                .query((row, index) -> new StoredAccount(row.getObject("id", UUID.class), row.getString("password_hash"),
+                        AuthController.AccountType.valueOf(row.getString("account_type"))))
                 .optional().orElse(null);
         boolean matches = passwords.matches(password, account == null ? dummyHash : account.passwordHash());
         if (account == null || !matches) {
@@ -54,7 +55,7 @@ class AuthService {
         var expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plusHours(8).truncatedTo(ChronoUnit.MICROS);
         jdbc.sql("INSERT INTO account_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)")
                 .params(hashToken(token), account.id(), expiresAt).update();
-        return new AuthController.Session(token, expiresAt);
+        return new AuthController.Session(token, expiresAt, account.type());
     }
 
     AuthController.Account authenticate(String authorization) {
@@ -85,6 +86,6 @@ class AuthService {
         }
     }
 
-    private record StoredAccount(UUID id, String passwordHash) {}
+    private record StoredAccount(UUID id, String passwordHash, AuthController.AccountType type) {}
 }
 

@@ -90,6 +90,6 @@ class AuthController {
     record Registration(String email, String password, AccountType accountType) {}
     record Credentials(String email, String password) {}
     record Account(UUID id, AccountType accountType) {}
-    record Session(String token, OffsetDateTime expiresAt) {}
+    record Session(String token, OffsetDateTime expiresAt, AccountType accountType) {}
 }
 

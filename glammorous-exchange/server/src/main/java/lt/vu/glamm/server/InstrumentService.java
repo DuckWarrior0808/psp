@@ -27,6 +27,9 @@ class InstrumentService {
                 .param("name", request.companyName()).param("currency", request.currency())
                 .param("quantity", request.initialShareQuantity()).param("key", key).update();
         if (inserted == 1) {
+            jdbc.sql("""
+                    INSERT INTO share_balances (account_id, instrument_id, available) VALUES (?, ?, ?)
+                    """).params(issuer, id, request.initialShareQuantity()).update();
             return new IssueResult(id, null);
         }
 

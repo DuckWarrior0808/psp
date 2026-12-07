@@ -72,7 +72,7 @@ class CashController {
         if (account == null) {
             return problem(HttpStatus.UNAUTHORIZED, "INVALID_SESSION", "A valid bearer token is required.");
         }
-        return ResponseEntity.ok(new Portfolio(cash.balances(account.id())));
+        return ResponseEntity.ok(cash.portfolio(account.id()));
     }
 
     private static String normalizeCurrency(String value) {
@@ -91,6 +91,7 @@ class CashController {
     record TransferRequest(Direction direction, String amount, String currency) {}
     record Entry(UUID id, Direction direction, String amount, String currency, OffsetDateTime createdAt) {}
     record Balance(String currency, String available, String reserved) {}
-    record Portfolio(List<Balance> cash) {}
+    record Holding(UUID instrumentId, String symbol, long available, long reserved) {}
+    record Portfolio(List<Balance> cash, List<Holding> shares) {}
 }
 

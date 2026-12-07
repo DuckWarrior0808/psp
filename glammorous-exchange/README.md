@@ -57,7 +57,9 @@ In the second terminal, start the JavaFX client.
 mvn -pl client javafx:run
 ```
 
-Click **Check server connection** in the JavaFX window and confirm it displays HTTP 200 and the server's JSON. Close the client window to stop it. Press Ctrl+C in the backend terminal to stop the server.
+Click **Check server connection** in the JavaFX window and confirm it displays **Server status: UP**. With the postgres profile active, create a trader or company account, then sign in. Select an instrument to see its order book and VWAP chart. Open **Portfolio** to see cash and share balances. A trader uses **Simulated cash transfer** to deposit or withdraw funds. A company uses **Issue shares** in the instrument catalog to issue shares to its own portfolio. In **Orders**, submit a market or limit order for the selected instrument or cancel one of your open orders. The order book and portfolio update automatically over WebSocket. **Refresh data** reloads all views. The client defaults to http://localhost:8080; set the GLAMM_SERVER_URL environment variable before launching to point to a different server.
+
+Close the client window to stop it. Press Ctrl+C in the backend terminal to stop the server.
 
 ## PostgreSQL and Flyway
 
@@ -93,11 +95,11 @@ The default connection is `jdbc:postgresql://localhost:5432/glamm` as `glamm`. S
 2. Extend the PostgreSQL schema as each feature is added. Define transaction boundaries alongside their write operations.
 3. Trader and company registration, login and logout are available in the [HTTP API](API.md) with the postgres profile.
 4. Company stock issuance and catalog listing are available in the HTTP API with the postgres profile.
-5. The order book snapshot is available. Implement market/limit order submission, price-time matching, reservations, and settlement next.
-6. Simulated deposits, withdrawals and cash balances are available in the HTTP API. Implement share holdings, historical VWAP charts and real-time updates.
+5. Limit and market orders support price-time matching and settlement. Market orders cancel their unfilled remainder immediately.
+6. Simulated deposits, withdrawals and cash balances are available in the HTTP API. The portfolio includes share holdings. Trade history and VWAP are available through the HTTP API. Order-book and portfolio updates are available over WebSocket. The JavaFX client displays the VWAP chart and connects to the API.
 
 ## Design notes / open questions
 - Source specification leaves client-server message format unspecified.
-- Clarify partial market order confirmation and concurrent matching behavior.
+- Market orders execute immediately and cancel unfilled quantity. The server serializes order writes during settlement.
 - Decide whether currency conversion is included in MVP (MoSCoW: Should).
 - This starter intentionally contains no real money integration, trading logic, or credentials.
