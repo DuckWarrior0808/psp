@@ -1,0 +1,105 @@
+# GLAMMorous Exchange — implementation starter
+
+This is an **initial skeleton**, not a complete stock exchange. The original GLAMM design requires a native desktop client, backend, order matching, stock catalog, portfolio, deposits/withdrawals, and historical price charts.
+
+## Requirements
+
+- Windows with PowerShell 7 and a 64-bit JDK 21 (for example, Eclipse Temurin).
+- Apache Maven 3.10.2 (the version used to verify this starter).
+- VS Code with Extension Pack for Java, Maven for Java, and Spring Boot Extension Pack.
+- Maven resolves Spring Boot 4.2.0 and JavaFX 21.0.5 from the POMs.
+
+## Windows setup
+
+1. Set the Windows user variable `JAVA_HOME` to the JDK 21 directory and add its `bin` directory to PATH.
+2. Download the [Apache Maven binary ZIP](https://maven.apache.org/download.cgi), extract it, and add its `bin` directory to your user PATH.
+3. Restart VS Code and open a fresh PowerShell 7 terminal. Verify the tools with:
+
+```powershell
+java -version
+javac -version
+mvn -version
+```
+
+All three commands should report Java 21. Open the folder containing the root `pom.xml` in VS Code and wait for `server` and `client` to appear in the Java Projects and Maven views.
+
+## Build and test
+
+Run this from the project root. It builds both modules and runs their tests.
+
+```powershell
+mvn clean install
+```
+
+To run only the server tests, use `mvn -pl server test`.
+
+## Start the server and client
+
+In a PowerShell terminal at the project root, start the backend and wait for Tomcat to start on port 8080.
+
+```powershell
+mvn -pl server spring-boot:run
+```
+
+Open a second terminal at the project root and check the health endpoint.
+
+```powershell
+$health = Invoke-WebRequest -UseBasicParsing http://localhost:8080/api/health
+$health.StatusCode
+$health.Content
+```
+
+Expect HTTP 200 and JSON with `"status":"UP"` and `"service":"glamm-server"`.
+
+In the second terminal, start the JavaFX client.
+
+```powershell
+mvn -pl client javafx:run
+```
+
+Click **Check server connection** in the JavaFX window and confirm it displays **Server status: UP**. With the postgres profile active, create a trader or company account, then sign in. Select an instrument to see its order book and VWAP chart. Open **Portfolio** to see cash and share balances. A trader uses **Simulated cash transfer** to deposit or withdraw funds. A company uses **Issue shares** in the instrument catalog to issue shares to its own portfolio. In **Orders**, submit a market or limit order for the selected instrument or cancel one of your open orders. The order book and portfolio update automatically over WebSocket. **Refresh data** reloads all views. The client defaults to http://localhost:8080; set the GLAMM_SERVER_URL environment variable before launching to point to a different server.
+
+Close the client window to stop it. Press Ctrl+C in the backend terminal to stop the server.
+
+## PostgreSQL and Flyway
+
+The default launch serves the health endpoint without a database. To enable PostgreSQL, create a local login and database in a PostgreSQL administrator's `psql` session:
+
+```sql
+CREATE ROLE glamm LOGIN;
+\password glamm
+CREATE DATABASE glamm OWNER glamm;
+```
+
+Open PowerShell 7 at the project root and start Spring Boot with the `postgres` profile:
+
+```powershell
+$env:GLAMM_DB_PASSWORD = Read-Host 'PostgreSQL password' -MaskInput
+mvn -pl server spring-boot:run '-Dspring-boot.run.profiles=postgres'
+```
+
+The default connection is `jdbc:postgresql://localhost:5432/glamm` as `glamm`. Set `GLAMM_DB_URL` and `GLAMM_DB_USER` to override those values. Flyway applies migrations in `server/src/main/resources/db/migration` at startup. The first migration creates the accounts table and enforces case-insensitive email uniqueness. If the connection fails, check that PostgreSQL is running and that the configured login owns the database.
+
+
+
+## Troubleshooting
+
+- If PowerShell selects Java 8, run `Get-Command java -All` to find the Oracle Java shim. Put the JDK 21 `bin` directory first in that shell's PATH with `$env:Path = "$env:JAVA_HOME\bin;$env:Path"`. Save that line in your PowerShell profile if the system PATH lists Java 8 first.
+- If `mvn` is missing, check that Maven's `bin` directory is in your user PATH and restart VS Code before opening a fresh terminal.
+- If port 8080 is occupied, identify the process with `Get-NetTCPConnection -LocalPort 8080 -State Listen` and free the port before restarting this backend. The JavaFX client uses port 8080.
+- If the client reports an unavailable server, run the health check above and inspect the server terminal for startup errors.
+- If VS Code uses a different JDK, run **Java: Configure Java Runtime** and select JDK 21. Update any machine-specific paths in `.vscode/settings.json` if you move or reinstall the JDK or Maven.
+
+## Next implementation milestones
+1. Review the [draft HTTP and WebSocket API contract](API.md) against the original assignment.
+2. Extend the PostgreSQL schema as each feature is added. Define transaction boundaries alongside their write operations.
+3. Trader and company registration, login and logout are available in the [HTTP API](API.md) with the postgres profile.
+4. Company stock issuance and catalog listing are available in the HTTP API with the postgres profile.
+5. Limit and market orders support price-time matching and settlement. Market orders cancel their unfilled remainder immediately.
+6. Simulated deposits, withdrawals and cash balances are available in the HTTP API. The portfolio includes share holdings. Trade history and VWAP are available through the HTTP API. Order-book and portfolio updates are available over WebSocket. The JavaFX client displays the VWAP chart and connects to the API.
+
+## Design notes / open questions
+- Source specification leaves client-server message format unspecified.
+- Market orders execute immediately and cancel unfilled quantity. The server serializes order writes during settlement.
+- Decide whether currency conversion is included in MVP (MoSCoW: Should).
+- This starter intentionally contains no real money integration, trading logic, or credentials.
