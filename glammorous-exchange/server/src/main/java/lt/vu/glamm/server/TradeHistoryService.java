@@ -1,6 +1,6 @@
 package lt.vu.glamm.server;
 
-import java.math.BigInteger;
+import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -28,7 +28,7 @@ class TradeHistoryService {
                     ORDER BY id DESC LIMIT :limit
                     """).param("instrument", instrument).param("cursor", cursor).param("limit", limit + 1)
                     .query((row, index) -> new Trade(Long.toString(row.getLong("id")),
-                            row.getBigDecimal("price").stripTrailingZeros().toPlainString(), row.getLong("quantity"),
+                            row.getBigDecimal("price").stripTrailingZeros().toPlainString(), row.getBigDecimal("quantity").stripTrailingZeros(),
                             row.getObject("executed_at", OffsetDateTime.class).withOffsetSameInstant(ZoneOffset.UTC)))
                     .list();
             if (trades.size() <= limit) {
@@ -50,7 +50,7 @@ class TradeHistoryService {
                     var volume = row.getBigDecimal("volume");
                     var weightedPrice = row.getBigDecimal("turnover").divide(volume, 8, RoundingMode.HALF_UP);
                     return new Bucket(row.getObject("bucket", OffsetDateTime.class).withOffsetSameInstant(ZoneOffset.UTC),
-                            volume.toBigIntegerExact(), weightedPrice.stripTrailingZeros().toPlainString());
+                            volume.stripTrailingZeros(), weightedPrice.stripTrailingZeros().toPlainString());
                 }).list()));
     }
 
@@ -58,9 +58,9 @@ class TradeHistoryService {
         return jdbc.sql("SELECT currency FROM instruments WHERE id = ?").param(instrument).query(String.class).optional();
     }
 
-    record Trade(String id, String price, long quantity, OffsetDateTime executedAt) {}
+    record Trade(String id, String price, BigDecimal quantity, OffsetDateTime executedAt) {}
     record TradePage(String currency, List<Trade> items, String nextCursor) {}
-    record Bucket(OffsetDateTime start, BigInteger volume, String vwap) {}
+    record Bucket(OffsetDateTime start, BigDecimal volume, String vwap) {}
     record VwapSeries(String currency, List<Bucket> buckets) {}
 }
 

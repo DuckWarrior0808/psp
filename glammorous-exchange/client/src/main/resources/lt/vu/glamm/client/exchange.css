@@ -57,3 +57,22 @@
     -fx-text-fill: #334d6b;
 }
 
+
+.dark {
+    -fx-base: #2b3c55;
+    -fx-background: #17243b;
+    -fx-control-inner-background: #1d2b41;
+    -fx-background-color: #17243b;
+    -fx-text-fill: #edf2f7;
+}
+
+.dark .top-bar {
+    -fx-background-color: #202f47;
+}
+
+.dark .heading,
+.dark .section-title,
+.dark .status,
+.dark .label {
+    -fx-text-fill: #edf2f7;
+}

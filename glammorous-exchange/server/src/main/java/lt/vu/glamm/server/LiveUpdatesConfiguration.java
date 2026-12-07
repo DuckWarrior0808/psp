@@ -27,6 +27,20 @@ class LiveUpdatesConfiguration implements WebSocketConfigurer {
         this.handler = handler;
     }
 
+    @org.springframework.context.annotation.Bean
+    org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler fxScheduler() {
+        var scheduler = new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("glamm-fx-");
+        return scheduler;
+    }
+
+    @org.springframework.context.annotation.Bean
+    org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler taskScheduler() {
+        var scheduler = new org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("glamm-updates-");
+        return scheduler;
+    }
+
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(handler, "/api/v1/events").addInterceptors(new HandshakeInterceptor() {

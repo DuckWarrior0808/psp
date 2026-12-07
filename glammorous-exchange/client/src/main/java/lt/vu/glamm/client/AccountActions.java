@@ -26,12 +26,13 @@ final class AccountActions {
         this.token = token;
     }
 
-    void transfer(Window owner, Runnable complete) {
+    void transfer(Window owner, String primaryCurrency, Runnable complete) {
         var direction = new ComboBox<String>();
         direction.getItems().addAll("DEPOSIT", "WITHDRAWAL");
         direction.getSelectionModel().selectFirst();
         direction.setMaxWidth(Double.MAX_VALUE);
-        var currency = new TextField("EUR");
+        var currency = new TextField(primaryCurrency);
+        currency.setEditable(false);
         var amount = new TextField();
         amount.setPromptText("0.00");
         show(owner, "Simulated cash transfer", "Submit transfer", "/api/v1/cash-transfers", () -> {
@@ -50,11 +51,12 @@ final class AccountActions {
         var name = new TextField();
         var currency = new TextField("EUR");
         var quantity = new TextField();
+        var price = new TextField();
         show(owner, "Issue shares", "Issue shares", "/api/v1/instruments", () -> {
             String ticker = symbol.getText().strip();
             String company = name.getText().strip();
             String code = currency.getText().strip();
-            if (!ticker.matches("[A-Za-z][A-Za-z0-9]{0,11}") || company.isEmpty() || company.length() > 120
+            if (!ticker.matches("[A-Za-z]{1,5}") || company.isEmpty() || company.length() > 120
                     || !code.matches("[A-Za-z]{3}")) {
                 throw new IllegalArgumentException("Enter a valid symbol, company name and three-letter currency.");
             }
@@ -67,9 +69,14 @@ final class AccountActions {
             } catch (NumberFormatException invalid) {
                 throw new IllegalArgumentException("Enter a positive whole number of shares.");
             }
-            return Map.of("symbol", ticker, "companyName", company, "currency", code, "initialShareQuantity", shares);
+            String initial = price.getText().strip();
+            if (!initial.matches("[0-9]{1,12}(?:\\.[0-9]{1,8})?") || new BigDecimal(initial).signum() == 0) {
+                throw new IllegalArgumentException("Enter a positive initial offering price.");
+            }
+            return Map.of("symbol", ticker, "companyName", company, "currency", code,
+                    "initialShareQuantity", shares, "initialPrice", initial);
         }, complete, field("Symbol", symbol), field("Company name", name), field("Currency", currency),
-                field("Initial shares", quantity));
+                field("Initial shares", quantity), field("Initial offering price", price));
     }
 
     private void show(Window owner, String title, String buttonText, String path, Supplier<Map<String, ?>> input,

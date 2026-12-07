@@ -1,5 +1,6 @@
 package lt.vu.glamm.client;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -22,6 +23,7 @@ final class OrderPane extends VBox {
     private final ComboBox<String> type = new ComboBox<>();
     private final TextField quantity = new TextField();
     private final TextField price = new TextField();
+    private final TextField expires = new TextField("90");
     private final Button submit = new Button("Place order");
     private final Button cancel = new Button("Cancel selected");
     private final Button more = new Button("Load more");
@@ -47,11 +49,18 @@ final class OrderPane extends VBox {
         side.getSelectionModel().selectFirst();
         type.getItems().addAll("LIMIT", "MARKET");
         type.getSelectionModel().selectFirst();
-        quantity.setPromptText("Whole shares");
+        quantity.setPromptText("Shares");
         quantity.setPrefColumnCount(8);
         price.setPromptText("Limit price");
         price.setPrefColumnCount(9);
-        type.setOnAction(event -> price.setDisable("MARKET".equals(type.getValue())));
+        expires.setPromptText("Days until expiry");
+        expires.setPrefColumnCount(5);
+        expires.setAccessibleText("Days until expiry");
+        type.setOnAction(event -> {
+            boolean market = "MARKET".equals(type.getValue());
+            price.setDisable(market);
+            expires.setDisable(market);
+        });
         submit.getStyleClass().add("primary");
         submit.setOnAction(event -> submitOrder());
 
@@ -63,7 +72,7 @@ final class OrderPane extends VBox {
         status.setWrapText(true);
         var title = new Label("Your orders");
         title.getStyleClass().add("section-title");
-        getChildren().addAll(new HBox(8, side, type, quantity, price, submit), status, title,
+        getChildren().addAll(new HBox(8, side, type, quantity, price, new HBox(4, new Label("Days"), expires), submit), status, title,
                 history, new HBox(8, cancel, more));
         updateButtons();
     }
@@ -95,8 +104,10 @@ final class OrderPane extends VBox {
             }
             for (var item : response.path("items")) {
                 history.getItems().add(new Order(item.path("id").stringValue(), item.path("symbol").stringValue(),
-                        item.path("side").stringValue(), item.path("type").stringValue(), item.path("quantity").asLong(),
-                        item.path("filledQuantity").asLong(), item.path("price").stringValue(), item.path("status").stringValue()));
+                        item.path("side").stringValue(), item.path("type").stringValue(), item.path("quantity").decimalValue(),
+                        item.path("filledQuantity").decimalValue(), item.path("price").stringValue(), item.path("status").stringValue(),
+                        item.path("filledValue").stringValue(), item.path("currency").stringValue(),
+                        item.path("expiresAt").stringValue()));
             }
             cursor = response.path("nextCursor").stringValue();
             loading = false;
@@ -111,14 +122,15 @@ final class OrderPane extends VBox {
     }
 
     private void submitOrder() {
-        long number;
+        BigDecimal number;
         try {
-            number = Long.parseLong(quantity.getText().strip());
-            if (number <= 0) {
+            number = new BigDecimal(quantity.getText().strip());
+            if (number.signum() <= 0 || number.stripTrailingZeros().scale() > 8
+                    || number.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0) {
                 throw new NumberFormatException();
             }
         } catch (NumberFormatException invalid) {
-            status.setText("Enter a positive whole number of shares.");
+            status.setText("Enter a positive quantity with at most eight decimal places.");
             return;
         }
         var body = new LinkedHashMap<String, Object>();
@@ -133,6 +145,16 @@ final class OrderPane extends VBox {
                 return;
             }
             body.put("price", limit);
+            try {
+                int days = Integer.parseInt(expires.getText().strip());
+                if (days < 1 || days > 90) {
+                    throw new NumberFormatException();
+                }
+                body.put("expirationDays", days);
+            } catch (NumberFormatException invalid) {
+                status.setText("Enter an expiry from 1 to 90 days.");
+                return;
+            }
         }
         if (!body.equals(pendingOrder)) {
             pendingOrder = Map.copyOf(body);
@@ -142,6 +164,39 @@ final class OrderPane extends VBox {
         mutating = true;
         updateButtons();
         status.setText("Placing order…");
+        if ("MARKET".equals(body.get("type"))) {
+            ClientApplication.complete(api.post(PATH + "/preview", body, token, null), quote -> {
+                if (closed) {
+                    return;
+                }
+                var fill = quote.path("filledQuantity").decimalValue();
+                if (fill.signum() > 0 && fill.compareTo(number) < 0) {
+                    String total = quote.path("total").stringValue();
+                    var confirmation = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
+                            display(fill) + " of " + display(number) + " shares can be filled for " + total + " "
+                                    + quote.path("currency").stringValue() + ". Execute this partial order?",
+                            javafx.scene.control.ButtonType.OK, javafx.scene.control.ButtonType.CANCEL);
+                    confirmation.initOwner(getScene().getWindow());
+                    confirmation.setTitle("Confirm partial execution");
+                    confirmation.setHeaderText(null);
+                    if (confirmation.showAndWait().orElse(javafx.scene.control.ButtonType.CANCEL)
+                            != javafx.scene.control.ButtonType.OK) {
+                        mutating = false;
+                        updateButtons();
+                        status.setText("Order was not submitted.");
+                        return;
+                    }
+                    body.put("confirmedQuantity", fill);
+                    body.put("confirmedTotal", total);
+                }
+                sendOrder(number, body);
+            }, this::mutationFailed);
+        } else {
+            sendOrder(number, body);
+        }
+    }
+
+    private void sendOrder(BigDecimal number, Map<String, Object> body) {
         ClientApplication.complete(api.post(PATH, body, token, pendingKey), response -> {
             if (closed) {
                 return;
@@ -149,7 +204,7 @@ final class OrderPane extends VBox {
             pendingOrder = null;
             pendingKey = null;
             mutationComplete(response.path("status").stringValue() + "  ·  "
-                    + response.path("filledQuantity").asLong() + " of " + number + " shares filled");
+                    + display(response.path("filledQuantity").decimalValue()) + " of " + display(number) + " shares filled");
         }, this::mutationFailed);
     }
 
@@ -190,11 +245,18 @@ final class OrderPane extends VBox {
         more.setDisable(loading || cursor == null);
     }
 
-    private record Order(String id, String symbol, String side, String type, long quantity,
-                         long filled, String price, String status) {
+    private static String display(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
+    }
+
+    private record Order(String id, String symbol, String side, String type, BigDecimal quantity,
+                         BigDecimal filled, String price, String status, String value, String currency, String expiresAt) {
         @Override public String toString() {
             return symbol + "  ·  " + side + " " + type + (price == null ? "" : " @ " + price)
-                    + "  ·  " + filled + "/" + quantity + " filled  ·  " + status;
+                    + "  ·  " + display(filled) + "/" + display(quantity) + " filled  ·  " + status
+                    + (filled.signum() == 0 ? "" : "  ·  " + value + " " + currency)
+                    + ("OPEN".equals(status) && expiresAt != null
+                            ? "  ·  expires " + java.time.OffsetDateTime.parse(expiresAt).toLocalDate() : "");
         }
     }
 }
