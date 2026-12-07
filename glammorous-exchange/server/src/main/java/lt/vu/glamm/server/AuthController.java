@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1")
 class AuthController {
     private static final Pattern EMAIL = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
-    private static final Pattern TOKEN = Pattern.compile("(?i:Bearer) ([A-Za-z0-9_-]{43})");
+    private static final Pattern TOKEN = Pattern.compile("(?i:Bearer) ([A-Za-z0-9_-]{43}|[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43})");
     private final AuthService auth;
 
     AuthController(AuthService auth) {
@@ -25,11 +25,13 @@ class AuthController {
     @PostMapping("/accounts")
     ResponseEntity<?> register(@RequestBody Registration request) {
         if (!validEmail(request.email()) || !validPassword(request.password())
-                || request.password().length() < 12 || request.accountType() == null) {
+                || request.password().length() < 12 || request.accountType() == null || request.displayName() == null
+                || request.displayName().isBlank() || request.displayName().strip().length() > 120
+                || request.displayName().codePoints().anyMatch(Character::isISOControl)) {
             return problem(HttpStatus.BAD_REQUEST, "INVALID_REGISTRATION",
-                    "Provide an email, a password of 12 to 128 characters and a valid account type.");
+                    "Provide a name, email, password of 12 to 128 characters and a valid account type.");
         }
-        var account = auth.register(request.email().strip(), request.password(), request.accountType());
+        var account = auth.register(request.email().strip(), request.password(), request.accountType(), request.displayName().strip());
         if (account == null) {
             return problem(HttpStatus.CONFLICT, "EMAIL_IN_USE", "An account already uses this email.");
         }
@@ -58,7 +60,7 @@ class AuthController {
     }
 
     static String bearerToken(String authorization) {
-        if (authorization != null) {
+        if (authorization != null && authorization.length() <= 512) {
             var match = TOKEN.matcher(authorization);
             if (match.matches()) {
                 return match.group(1);
@@ -87,7 +89,7 @@ class AuthController {
 
     enum AccountType { TRADER, COMPANY }
 
-    record Registration(String email, String password, AccountType accountType) {}
+    record Registration(String email, String password, AccountType accountType, String displayName) {}
     record Credentials(String email, String password) {}
     record Account(UUID id, AccountType accountType) {}
     record Session(String token, OffsetDateTime expiresAt, AccountType accountType) {}

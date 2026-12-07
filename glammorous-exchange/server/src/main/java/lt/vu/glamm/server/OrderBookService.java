@@ -20,8 +20,12 @@ class OrderBookService {
 
     Optional<Snapshot> read(UUID instrumentId) {
         return jdbc.sql("""
-                SELECT i.currency, i.book_revision, levels.side, levels.limit_price, levels.quantity
+                SELECT i.currency, i.book_revision, i.initial_share_quantity, latest.price AS last_price,
+                       levels.side, levels.limit_price, levels.quantity
                 FROM instruments i
+                LEFT JOIN LATERAL (
+                    SELECT price FROM trades WHERE instrument_id = i.id ORDER BY id DESC LIMIT 1
+                ) latest ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT side, limit_price, SUM(quantity - filled_quantity) AS quantity
                     FROM exchange_orders
@@ -37,6 +41,9 @@ class OrderBookService {
 
                     String currency = rows.getString("currency");
                     long revision = rows.getLong("book_revision");
+                    var last = rows.getBigDecimal("last_price");
+                    String currentPrice = last == null ? null : last.stripTrailingZeros().toPlainString();
+                    long sharesOutstanding = rows.getLong("initial_share_quantity");
                     var bids = new ArrayList<Level>();
                     var asks = new ArrayList<Level>();
                     do {
@@ -47,11 +54,12 @@ class OrderBookService {
                             (side.equals("BUY") ? bids : asks).add(level);
                         }
                     } while (rows.next());
-                    return Optional.of(new Snapshot(currency, revision, bids, asks));
+                    return Optional.of(new Snapshot(currency, revision, currentPrice, sharesOutstanding, bids, asks));
                 });
     }
 
     record Level(String price, BigInteger quantity) {}
-    record Snapshot(String currency, long revision, List<Level> bids, List<Level> asks) {}
+    record Snapshot(String currency, long revision, String currentPrice, long sharesOutstanding,
+                    List<Level> bids, List<Level> asks) {}
 }
 

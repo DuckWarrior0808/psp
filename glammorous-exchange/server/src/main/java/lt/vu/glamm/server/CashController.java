@@ -45,7 +45,7 @@ class CashController {
             return problem(HttpStatus.FORBIDDEN, "TRADER_REQUIRED", "Only traders can make cash transfers.");
         }
 
-        String currency = normalizeCurrency(request.currency());
+        String currency = request.currency() == null ? cash.primaryCurrency(account.id()) : normalizeCurrency(request.currency());
         if (currency == null || request.direction() == null || request.amount() == null
                 || !AMOUNT.matcher(request.amount()).matches() || (key != null && !KEY.matcher(key).matches())) {
             return problem(HttpStatus.BAD_REQUEST, "INVALID_TRANSFER", "Provide a direction, currency and positive decimal amount.");
@@ -59,11 +59,26 @@ class CashController {
         if (result.conflict() != null) {
             return problem(HttpStatus.CONFLICT, result.conflict(),
                     switch (result.conflict()) {
+                        case "CURRENCY_MUST_MATCH_PRIMARY" -> "Use the account primary currency for cash transfers.";
                         case "INSUFFICIENT_FUNDS" -> "The withdrawal exceeds the available balance.";
                         default -> "The key is already associated with a different transfer.";
                     });
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(result.entry());
+    }
+
+    @PostMapping("/portfolio/primary-currency")
+    ResponseEntity<?> primaryCurrency(@RequestHeader(name = "Authorization", required = false) String authorization,
+                                      @RequestBody CurrencyPreference preference) {
+        var account = auth.authenticate(authorization);
+        if (account == null) {
+            return problem(HttpStatus.UNAUTHORIZED, "INVALID_SESSION", "A valid bearer token is required.");
+        }
+        if (!CurrencyService.supported(preference.currency())) {
+            return problem(HttpStatus.BAD_REQUEST, "INVALID_CURRENCY", "Choose EUR or USD.");
+        }
+        cash.setPrimaryCurrency(account.id(), preference.currency());
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/portfolio")
@@ -91,7 +106,11 @@ class CashController {
     record TransferRequest(Direction direction, String amount, String currency) {}
     record Entry(UUID id, Direction direction, String amount, String currency, OffsetDateTime createdAt) {}
     record Balance(String currency, String available, String reserved) {}
-    record Holding(UUID instrumentId, String symbol, long available, long reserved) {}
-    record Portfolio(List<Balance> cash, List<Holding> shares) {}
+    record Holding(UUID instrumentId, String symbol, long available, long reserved, String currency,
+                   String investedCost, String marketValue, String profitLoss, String returnPercentage) {}
+    record CurrencyPreference(String currency) {}
+    record Valuation(String cash, String investedCost, String investedValue, String total,
+                     String profitLoss, String returnPercentage) {}
+    record Portfolio(List<Balance> cash, List<Holding> shares, String primaryCurrency, Valuation valuation) {}
 }
 

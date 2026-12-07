@@ -4,11 +4,9 @@ import static java.nio.charset.StandardCharsets.US_ASCII;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -22,19 +20,20 @@ class AuthService {
     private final Pbkdf2PasswordEncoder passwords = new Pbkdf2PasswordEncoder(
             "", 16, 600_000, Pbkdf2PasswordEncoder.SecretKeyFactoryAlgorithm.PBKDF2WithHmacSHA256);
     private final String dummyHash = passwords.encode(UUID.randomUUID().toString());
-    private final SecureRandom random = new SecureRandom();
+    private final SessionTokens tokens;
 
-    AuthService(JdbcClient jdbc) {
+    AuthService(JdbcClient jdbc, SessionTokens tokens) {
         this.jdbc = jdbc;
+        this.tokens = tokens;
     }
 
-    AuthController.Account register(String email, String password, AuthController.AccountType accountType) {
+    AuthController.Account register(String email, String password, AuthController.AccountType accountType, String displayName) {
         var id = UUID.randomUUID();
         int inserted = jdbc.sql("""
-                INSERT INTO accounts (id, email, password_hash, account_type)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO accounts (id, email, password_hash, account_type, display_name)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT (lower(email)) DO NOTHING
-                """).params(id, email, passwords.encode(password), accountType.name()).update();
+                """).params(id, email, passwords.encode(password), accountType.name(), displayName).update();
         return inserted == 1 ? new AuthController.Account(id, accountType) : null;
     }
 
@@ -49,10 +48,8 @@ class AuthService {
             return null;
         }
 
-        byte[] bytes = new byte[32];
-        random.nextBytes(bytes);
-        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        var expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plusHours(8).truncatedTo(ChronoUnit.MICROS);
+        var expiresAt = OffsetDateTime.now(ZoneOffset.UTC).plusHours(8).truncatedTo(ChronoUnit.SECONDS);
+        String token = tokens.issue(account.id(), expiresAt);
         jdbc.sql("INSERT INTO account_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)")
                 .params(hashToken(token), account.id(), expiresAt).update();
         return new AuthController.Session(token, expiresAt, account.type());
@@ -60,7 +57,7 @@ class AuthService {
 
     AuthController.Account authenticate(String authorization) {
         String token = AuthController.bearerToken(authorization);
-        if (token == null) {
+        if (token == null || !tokens.validSignature(token)) {
             return null;
         }
         return jdbc.sql("""
@@ -74,7 +71,7 @@ class AuthService {
     }
 
     boolean revoke(String token) {
-        return jdbc.sql("DELETE FROM account_sessions WHERE token_hash = ? AND expires_at > CURRENT_TIMESTAMP")
+        return tokens.validSignature(token) && jdbc.sql("DELETE FROM account_sessions WHERE token_hash = ? AND expires_at > CURRENT_TIMESTAMP")
                 .param(hashToken(token)).update() == 1;
     }
 

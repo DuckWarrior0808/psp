@@ -40,6 +40,8 @@ public class ClientApplication extends Application {
     private void showSignIn() {
         var email = new TextField();
         email.setPromptText("Email address");
+        var name = new TextField();
+        name.setPromptText("Full name or company name");
         var password = new PasswordField();
         password.setPromptText("Password");
         var accountType = new ComboBox<String>();
@@ -57,8 +59,8 @@ public class ClientApplication extends Application {
         status.setWrapText(true);
         status.getStyleClass().add("status");
 
-        signIn.setOnAction(event -> accountAction(email, password, signIn, register, status, false, accountType.getValue()));
-        register.setOnAction(event -> accountAction(email, password, signIn, register, status, true, accountType.getValue()));
+        signIn.setOnAction(event -> accountAction(email, password, signIn, register, status, false, accountType.getValue(), name.getText()));
+        register.setOnAction(event -> accountAction(email, password, signIn, register, status, true, accountType.getValue(), name.getText()));
         health.setOnAction(event -> {
             health.setDisable(true);
             status.setText("Checking server connection…");
@@ -80,7 +82,7 @@ public class ClientApplication extends Application {
         var accountTypeLabel = new Label("Account type for registration");
         accountTypeLabel.setLabelFor(accountType);
         var card = new VBox(10, heading, emailLabel, email, passwordLabel, password,
-                accountTypeLabel, accountType, new HBox(10, signIn, register), health, status);
+                accountTypeLabel, accountType, name, new HBox(10, signIn, register), health, status);
         card.getStyleClass().add("card");
         card.setMaxWidth(420);
         card.setMaxHeight(VBox.USE_PREF_SIZE);
@@ -92,14 +94,19 @@ public class ClientApplication extends Application {
     }
 
     private void accountAction(TextField email, PasswordField password, Button signIn, Button register,
-                               Label status, boolean creating, String accountType) {
+                               Label status, boolean creating, String accountType, String displayName) {
         String address = email.getText().strip();
         String secret = password.getText();
         if (address.isEmpty() || secret.isEmpty()) {
             status.setText("Enter your email and password.");
             return;
         }
-        var body = creating ? Map.of("email", address, "password", secret, "accountType", accountType)
+        if (creating && displayName.isBlank()) {
+            status.setText("Enter your full name or company name.");
+            return;
+        }
+        var body = creating ? Map.of("email", address, "password", secret, "accountType", accountType,
+                "displayName", displayName.strip())
                 : Map.of("email", address, "password", secret);
         signIn.setDisable(true);
         register.setDisable(true);

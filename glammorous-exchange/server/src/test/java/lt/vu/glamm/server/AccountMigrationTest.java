@@ -25,16 +25,16 @@ class AccountMigrationTest {
                      .web(WebApplicationType.SERVLET)
                      .profiles("postgres")
                      .run("--GLAMM_DB_URL=" + postgres.getJdbcUrl("postgres", "postgres"),
-                          "--GLAMM_DB_USER=postgres", "--GLAMM_DB_PASSWORD=", "--server.port=0")) {
+                          "--GLAMM_DB_USER=postgres", "--GLAMM_DB_PASSWORD=", "--server.port=0", "--glamm.fx.eur-usd=1.25")) {
             var database = context.getBean(DataSource.class);
             var flyway = context.getBean(Flyway.class);
-            assertEquals("10", flyway.info().current().getVersion().getVersion());
+            assertEquals("17", flyway.info().current().getVersion().getVersion());
             assertEquals(0, flyway.migrate().migrationsExecuted);
 
             try (var connection = database.getConnection();
                  var insert = connection.prepareStatement("""
-                     INSERT INTO accounts (id, email, password_hash, account_type)
-                     VALUES (gen_random_uuid(), ?, 'test-hash', ?)
+                     INSERT INTO accounts (id, email, password_hash, account_type, display_name)
+                     VALUES (gen_random_uuid(), ?, 'test-hash', ?, 'Test account')
                      """)) {
                 insert.setString(1, "Trader@example.test");
                 insert.setString(2, "TRADER");
@@ -59,7 +59,7 @@ class AccountMigrationTest {
             String credentials = """
                     {"email":"new@example.test","password":"testing-password-123"}
                     """;
-            String registration = credentials.replace("}", ",\"accountType\":\"COMPANY\"}");
+            String registration = credentials.replace("}", ",\"accountType\":\"COMPANY\",\"displayName\":\"Test Company\"}");
             assertEquals(201, post(client, accounts, registration).statusCode());
             assertEquals(409, post(client, accounts, registration.replace("new@", "NEW@")).statusCode());
             assertEquals(401, post(client, sessions, credentials.replace("123", "456")).statusCode());
@@ -69,12 +69,16 @@ class AccountMigrationTest {
             assertEquals("COMPANY", new tools.jackson.databind.ObjectMapper().readTree(login.body()).get("accountType").stringValue());
             assertEquals("no-store", login.headers().firstValue("Cache-Control").orElseThrow());
 
-            var token = Pattern.compile("\"token\"\\s*:\\s*\"([A-Za-z0-9_-]{43})\"").matcher(login.body());
+            var token = Pattern.compile("\"token\"\\s*:\\s*\"([A-Za-z0-9_.-]+)\"").matcher(login.body());
             if (!token.find()) {
                 throw new AssertionError("Login response did not contain a valid bearer token");
             }
+            assertEquals(3, token.group(1).split("\\.").length);
+            var modified = token.group(1).substring(0, token.group(1).length() - 3) + "xyz";
+            assertEquals(401, fetch(client, root.resolve("portfolio"), modified).statusCode());
             verifyInstrumentApi(client, root, token.group(1), credentials, database);
             verifyOrderBook(client, root, token.group(1), database);
+            verifyCurrency(client, root, token.group(1));
             var logout = HttpRequest.newBuilder(root.resolve("sessions/current"))
                     .header("Authorization", "Bearer " + token.group(1)).DELETE().build();
             assertEquals(204, client.send(logout, HttpResponse.BodyHandlers.discarding()).statusCode());
@@ -86,17 +90,17 @@ class AccountMigrationTest {
             throws Exception {
         var url = root.resolve("instruments");
         String issue = """
-                {"symbol":"acme","companyName":"Acme","currency":"EUR","initialShareQuantity":1000}
+                {"symbol":"acme","companyName":"Acme","currency":"EUR","initialShareQuantity":1000,"initialPrice":"20"}
                 """;
         var anonymous = HttpRequest.newBuilder(url).GET().build();
         assertEquals(401, client.send(anonymous, HttpResponse.BodyHandlers.discarding()).statusCode());
 
         String trader = credentials.replace("new@", "trader2@");
         assertEquals(201, post(client, root.resolve("accounts"),
-                trader.replace("}", ",\"accountType\":\"TRADER\"}")).statusCode());
+                trader.replace("}", ",\"accountType\":\"TRADER\",\"displayName\":\"Test Trader\"}")).statusCode());
         var login = post(client, root.resolve("sessions"), trader);
         assertEquals("TRADER", new tools.jackson.databind.ObjectMapper().readTree(login.body()).get("accountType").stringValue());
-        var token = Pattern.compile("\"token\"\\s*:\\s*\"([A-Za-z0-9_-]{43})\"").matcher(login.body());
+        var token = Pattern.compile("\"token\"\\s*:\\s*\"([A-Za-z0-9_.-]+)\"").matcher(login.body());
         org.junit.jupiter.api.Assertions.assertTrue(token.find());
         assertEquals(403, postWithKey(client, url, token.group(1), "trader-issue", issue).statusCode());
         verifyCashApi(client, root, companyToken, token.group(1));
@@ -110,7 +114,21 @@ class AccountMigrationTest {
         assertEquals(created.body(), replay.body());
         assertEquals(409, postWithKey(client, url, companyToken, "first", issue.replace("1000", "2000")).statusCode());
         assertEquals(409, postWithKey(client, url, companyToken, "second", issue).statusCode());
-        assertEquals(201, postWithKey(client, url, companyToken, "second", issue.replace("acme", "beta")).statusCode());
+        var second = postWithKey(client, url, companyToken, "second", issue.replace("acme", "beta"));
+        assertEquals(201, second.statusCode());
+        var issuanceParser = new tools.jackson.databind.ObjectMapper();
+        String firstId = issuanceParser.readTree(created.body()).get("id").stringValue();
+        var initialBook = fetch(client, root.resolve("instruments/" + firstId + "/order-book"), companyToken);
+        assertEquals("20", issuanceParser.readTree(initialBook.body()).get("asks").get(0).get("price").stringValue());
+        assertEquals(1000, issuanceParser.readTree(initialBook.body()).get("asks").get(0).get("quantity").asLong());
+        var searched = fetch(client, root.resolve("instruments?q=beTA"), companyToken);
+        assertEquals(1, issuanceParser.readTree(searched.body()).get("items").size());
+        assertEquals("BETA", issuanceParser.readTree(searched.body()).get("items").get(0).get("symbol").stringValue());
+        var offers = issuanceParser.readTree(fetch(client, root.resolve("orders"), companyToken).body()).get("items");
+        assertEquals(2, offers.size());
+        for (var offer : offers) {
+            assertEquals(204, cancelOrder(client, root, companyToken, offer.get("id").stringValue()));
+        }
 
         var portfolioParser = new tools.jackson.databind.ObjectMapper();
         var portfolio = root.resolve("portfolio");
@@ -125,6 +143,7 @@ class AccountMigrationTest {
         verifyOrderReservations(client, root, companyToken, token.group(1), holdings.get(1).get("instrumentId").stringValue());
         verifyMatching(client, root, companyToken, token.group(1), holdings.get(1).get("instrumentId").stringValue());
         verifyMarketOrders(client, root, companyToken, token.group(1), holdings.get(1).get("instrumentId").stringValue());
+        verifyExpiry(client, root, companyToken, holdings.get(1).get("instrumentId").stringValue(), database);
         verifyTradeHistory(client, root, token.group(1), holdings.get(1).get("instrumentId").stringValue(), database);
 
         var page = fetch(client, root.resolve("instruments?limit=1"), token.group(1));
@@ -186,7 +205,7 @@ class AccountMigrationTest {
         assertEquals(buyId, mineItems.get(0).get("id").stringValue());
         assertEquals("CANCELLED", mineItems.get(0).get("status").stringValue());
         var companyItems = parser.readTree(fetch(client, orders, company).body()).get("items");
-        assertEquals(1, companyItems.size());
+        assertEquals(3, companyItems.size());
         assertEquals("SELL", companyItems.get(0).get("side").stringValue());
         holding = parser.readTree(fetch(client, portfolio, company).body()).get("shares").get(1);
         assertEquals(1000, holding.get("available").asLong());
@@ -215,6 +234,8 @@ class AccountMigrationTest {
         var filled = parser.readTree(fill.body());
         assertEquals(3, filled.get("filledQuantity").asLong());
         assertEquals("FILLED", filled.get("status").stringValue());
+        var closedOrder = parser.readTree(fetch(client, orders, trader).body()).get("items").get(0);
+        assertEquals("14", closedOrder.get("filledValue").stringValue());
         assertEquals(fill.body(), postWithKey(client, orders, trader, "taker", buy).body());
 
         var remaining = parser.readTree(fetch(client, book, trader).body()).get("asks");
@@ -269,7 +290,12 @@ class AccountMigrationTest {
         var higher = postWithKey(client, orders, company, "market-ask-two", ask.replace("\"5\"", "\"6\""));
         assertEquals(201, higher.statusCode(), higher.body());
 
-        var fill = postWithKey(client, orders, trader, "market-buy", marketBuy);
+        assertEquals(409, postWithKey(client, orders, trader, "market-buy", marketBuy).statusCode());
+        var quote = postWithKey(client, root.resolve("orders/preview"), trader, "quote", marketBuy);
+        assertEquals(200, quote.statusCode(), quote.body());
+        assertEquals("10", parser.readTree(quote.body()).get("total").stringValue());
+        String confirmedBuy = marketBuy.replace("}", ",\"confirmedQuantity\":2,\"confirmedTotal\":\"10\"}");
+        var fill = postWithKey(client, orders, trader, "market-buy", confirmedBuy);
         assertEquals(201, fill.statusCode(), fill.body());
         var result = parser.readTree(fill.body());
         assertEquals(2, result.get("filledQuantity").asLong());
@@ -286,7 +312,8 @@ class AccountMigrationTest {
 
         String bid = ask.replace("SELL", "BUY").replace("\"quantity\":2", "\"quantity\":1").replace("\"5\"", "\"3\"");
         assertEquals(201, postWithKey(client, orders, trader, "market-resting-bid", bid).statusCode());
-        var sale = postWithKey(client, orders, company, "market-sell", marketBuy.replace("BUY", "SELL"));
+        var sale = postWithKey(client, orders, company, "market-sell",
+                marketBuy.replace("BUY", "SELL").replace("}", ",\"confirmedQuantity\":1,\"confirmedTotal\":\"3\"}"));
         assertEquals(201, sale.statusCode(), sale.body());
         assertEquals(1, parser.readTree(sale.body()).get("filledQuantity").asLong());
         assertEquals("CANCELLED", parser.readTree(sale.body()).get("status").stringValue());
@@ -429,6 +456,79 @@ class AccountMigrationTest {
         }
     }
 
+    private static void verifyExpiry(HttpClient client, URI root, String company, String instrument, DataSource database)
+            throws Exception {
+        var orders = root.resolve("orders");
+        String request = """
+                {"instrumentId":"%s","side":"SELL","type":"LIMIT","quantity":1,"price":"11","expirationDays":1}
+                """.formatted(instrument);
+        assertEquals(400, postWithKey(client, orders, company, "invalid-expiry",
+                request.replace("\"expirationDays\":1", "\"expirationDays\":91")).statusCode());
+        var created = postWithKey(client, orders, company, "expires", request);
+        assertEquals(201, created.statusCode(), created.body());
+        var parser = new tools.jackson.databind.ObjectMapper();
+        var id = java.util.UUID.fromString(parser.readTree(created.body()).get("id").stringValue());
+        try (var connection = database.getConnection(); var update = connection.prepareStatement("""
+                UPDATE exchange_orders SET expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = ?
+                """)) {
+            update.setObject(1, id);
+            assertEquals(1, update.executeUpdate());
+        }
+        String state = "";
+        for (int attempt = 0; attempt < 30 && !"EXPIRED".equals(state); attempt++) {
+            var response = fetch(client, orders, company);
+            state = parser.readTree(response.body()).get("items").get(0).get("status").stringValue();
+            if (!"EXPIRED".equals(state)) {
+                Thread.sleep(100);
+            }
+        }
+        assertEquals("EXPIRED", state);
+        var holdings = parser.readTree(fetch(client, root.resolve("portfolio"), company).body()).get("shares");
+        assertEquals(0, holdings.get(1).get("reserved").asLong());
+        var book = parser.readTree(fetch(client, root.resolve("instruments/" + instrument + "/order-book"), company).body());
+        assertEquals(0, book.get("asks").size());
+        assertEquals("3", book.get("currentPrice").stringValue());
+    }
+
+    private static void verifyCurrency(HttpClient client, URI root, String company) throws Exception {
+        String auth = """
+                {"email":"fx@example.test","password":"testing-password-123"}
+                """;
+        assertEquals(201, post(client, root.resolve("accounts"),
+                auth.replace("}", ",\"accountType\":\"TRADER\",\"displayName\":\"FX Trader\"}")).statusCode());
+        var parser = new tools.jackson.databind.ObjectMapper();
+        String trader = parser.readTree(post(client, root.resolve("sessions"), auth).body()).get("token").stringValue();
+        var preference = root.resolve("portfolio/primary-currency");
+        assertEquals(204, postWithKey(client, preference, trader, "usd-pref", "{\"currency\":\"USD\"}").statusCode());
+        assertEquals(201, postWithKey(client, root.resolve("cash-transfers"), trader, "fx-deposit",
+                "{\"direction\":\"DEPOSIT\",\"amount\":\"20\"}").statusCode());
+        var offer = postWithKey(client, root.resolve("instruments"), company, "fx-offer",
+                "{\"symbol\":\"FXTEST\",\"companyName\":\"FX Company\",\"currency\":\"EUR\","
+                        + "\"initialShareQuantity\":10,\"initialPrice\":\"4\"}");
+        assertEquals(400, offer.statusCode());
+        offer = postWithKey(client, root.resolve("instruments"), company, "fx-offer",
+                "{\"symbol\":\"FXCO\",\"companyName\":\"FX Company\",\"currency\":\"EUR\","
+                        + "\"initialShareQuantity\":10,\"initialPrice\":\"4\"}");
+        assertEquals(201, offer.statusCode(), offer.body());
+        String id = parser.readTree(offer.body()).get("id").stringValue();
+        var buy = postWithKey(client, root.resolve("orders"), trader, "fx-buy",
+                "{\"instrumentId\":\"" + id + "\",\"side\":\"BUY\",\"type\":\"MARKET\",\"quantity\":2}");
+        assertEquals(201, buy.statusCode(), buy.body());
+        assertEquals("FILLED", parser.readTree(buy.body()).get("status").stringValue());
+        assertEquals(204, postWithKey(client, preference, trader, "eur-pref", "{\"currency\":\"EUR\"}").statusCode());
+        assertEquals(201, postWithKey(client, root.resolve("cash-transfers"), trader, "fx-withdraw",
+                "{\"direction\":\"WITHDRAWAL\",\"amount\":\"4\"}").statusCode());
+        var portfolio = parser.readTree(fetch(client, root.resolve("portfolio"), trader).body());
+        assertEquals("5", portfolio.get("cash").get(1).get("available").stringValue());
+        assertEquals("8", portfolio.get("shares").get(0).get("investedCost").stringValue());
+        assertEquals("12", portfolio.get("valuation").get("total").stringValue());
+        assertEquals("0", portfolio.get("valuation").get("profitLoss").stringValue());
+        assertEquals(403, fetch(client, root.resolve("instruments/company"), trader).statusCode());
+        var companyView = fetch(client, root.resolve("instruments/company"), company);
+        assertEquals(200, companyView.statusCode(), companyView.body());
+        assertEquals(2010, parser.readTree(companyView.body()).get("sharesOutstanding").asLong());
+    }
+
     private static int cancelOrder(HttpClient client, URI root, String owner, String orderId) throws Exception {
         var request = HttpRequest.newBuilder(root.resolve("orders/" + orderId))
                 .header("Authorization", "Bearer " + owner).DELETE().build();
@@ -475,7 +575,7 @@ class AccountMigrationTest {
             var empty = fetch(client, uri, token);
             assertEquals(200, empty.statusCode(), empty.body());
             var parser = new tools.jackson.databind.ObjectMapper();
-            assertEquals(0, parser.readTree(empty.body()).get("revision").asLong());
+            long initialRevision = parser.readTree(empty.body()).get("revision").asLong();
             assertEquals(0, parser.readTree(empty.body()).get("bids").size());
             assertEquals(404, fetch(client, root.resolve("instruments/" + java.util.UUID.randomUUID() + "/order-book"),
                     token).statusCode());
@@ -499,7 +599,7 @@ class AccountMigrationTest {
             assertEquals(200, response.statusCode(), response.body());
             var book = parser.readTree(response.body());
             assertEquals("EUR", book.get("currency").stringValue());
-            assertEquals(4, book.get("revision").asLong());
+            assertEquals(initialRevision + 4, book.get("revision").asLong());
             assertEquals(2, book.get("bids").size());
             assertEquals("12.5", book.get("bids").get(0).get("price").stringValue());
             assertEquals(15, book.get("bids").get(0).get("quantity").asLong());
@@ -512,7 +612,7 @@ class AccountMigrationTest {
                       AND instrument_id = (SELECT id FROM instruments WHERE symbol = 'ACME')
                     """));
             var updated = parser.readTree(fetch(client, uri, token).body());
-            assertEquals(5, updated.get("revision").asLong());
+            assertEquals(initialRevision + 5, updated.get("revision").asLong());
             assertEquals(0, updated.get("asks").size());
         }
     }
