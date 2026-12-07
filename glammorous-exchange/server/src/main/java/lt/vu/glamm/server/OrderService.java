@@ -15,18 +15,23 @@ import org.springframework.transaction.annotation.Transactional;
 class OrderService {
     private final JdbcClient jdbc;
     private final CurrencyService currencies;
+    private final TradingQuantity quantities;
 
-    OrderService(JdbcClient jdbc, CurrencyService currencies) {
+    OrderService(JdbcClient jdbc, CurrencyService currencies, TradingQuantity quantities) {
         this.jdbc = jdbc;
         this.currencies = currencies;
+        this.quantities = quantities;
     }
 
     @Transactional
     SubmitResult submit(AuthController.Account account, OrderController.Submission request, BigDecimal price, String key) {
+        if (account.accountType() == AuthController.AccountType.ADMIN) {
+            return new SubmitResult(null, BigDecimal.ZERO, null, "TRADE_ROLE_REQUIRED");
+        }
         UUID owner = account.id();
         UUID instrumentId = request.instrumentId();
         var side = request.side();
-        long quantity = request.quantity();
+        BigDecimal quantity = request.quantity();
         boolean market = request.type() == OrderController.Type.MARKET;
         Integer expiryDays = market ? null : Objects.requireNonNullElse(request.expirationDays(), 90);
         lockMatching();
@@ -37,14 +42,14 @@ class OrderService {
                     FROM exchange_orders WHERE trader_id = ? AND idempotency_key = ?
                     """).params(owner, key).query((row, index) -> new Previous(
                             row.getObject("id", UUID.class), row.getObject("instrument_id", UUID.class),
-                            row.getString("side"), row.getString("order_type"), row.getLong("quantity"), row.getBigDecimal("limit_price"), row.getLong("initial_filled_quantity"), row.getObject("expiry_days", Integer.class)))
+                            row.getString("side"), row.getString("order_type"), row.getBigDecimal("quantity"), row.getBigDecimal("limit_price"), row.getBigDecimal("initial_filled_quantity"), row.getObject("expiry_days", Integer.class)))
                     .optional().orElse(null);
             if (previous != null) {
                 boolean same = previous.instrumentId().equals(instrumentId) && previous.side().equals(side.name())
-                        && previous.quantity() == quantity && previous.type().equals(request.type().name())
+                        && previous.quantity().compareTo(quantity) == 0 && previous.type().equals(request.type().name())
                         && Objects.equals(previous.expiryDays(), expiryDays)
                         && (market || previous.price().compareTo(price) == 0);
-                return same ? new SubmitResult(previous.id(), previous.filled(), submissionStatus(previous.filled(), quantity, market), null) : new SubmitResult(null, 0, null, "IDEMPOTENCY_CONFLICT");
+                return same ? new SubmitResult(previous.id(), previous.filled(), submissionStatus(previous.filled(), quantity, market), null) : new SubmitResult(null, BigDecimal.ZERO, null, "IDEMPOTENCY_CONFLICT");
             }
         }
 
@@ -53,37 +58,37 @@ class OrderService {
                         new Instrument(row.getObject("issuer_id", UUID.class), row.getString("currency")))
                 .optional().orElse(null);
         if (instrument == null) {
-            return new SubmitResult(null, 0, null, "INSTRUMENT_NOT_FOUND");
+            return new SubmitResult(null, BigDecimal.ZERO, null, "INSTRUMENT_NOT_FOUND");
         }
         boolean buy = side == OrderController.Side.BUY;
         if (account.accountType() == AuthController.AccountType.COMPANY
                 && (buy || !instrument.issuer().equals(owner))) {
-            return new SubmitResult(null, 0, null, "ISSUER_SELL_ONLY");
+            return new SubmitResult(null, BigDecimal.ZERO, null, "ISSUER_SELL_ONLY");
         }
 
         BigDecimal conversionRate = currencies.rate(CurrencyService.other(instrument.currency()), instrument.currency());
         if (market) {
             var quote = quote(owner, request, instrument.currency(), conversionRate);
-            boolean partial = quote.filledQuantity() > 0 && quote.filledQuantity() < quantity;
+            boolean partial = quote.filledQuantity().signum() > 0 && quote.filledQuantity().compareTo(quantity) < 0;
             if (partial || request.confirmedQuantity() != null) {
-                boolean confirmed = Objects.equals(request.confirmedQuantity(), quote.filledQuantity())
+                boolean confirmed = request.confirmedQuantity() != null && request.confirmedQuantity().compareTo(quote.filledQuantity()) == 0
                         && request.confirmedTotal() != null
                         && new BigDecimal(quote.total()).compareTo(new BigDecimal(request.confirmedTotal())) == 0;
                 if (!confirmed) {
-                    return new SubmitResult(null, 0, null, "MARKET_CONFIRMATION_REQUIRED");
+                    return new SubmitResult(null, BigDecimal.ZERO, null, "MARKET_CONFIRMATION_REQUIRED");
                 }
             }
             if (buy && !currencies.fund(owner, instrument.currency(), new BigDecimal(quote.total()), conversionRate)) {
-                return new SubmitResult(null, 0, null, "INSUFFICIENT_FUNDS");
+                return new SubmitResult(null, BigDecimal.ZERO, null, "INSUFFICIENT_FUNDS");
             }
         }
         if (!buy && moveShares(owner, instrumentId, quantity) == 0) {
-            return new SubmitResult(null, 0, null, "INSUFFICIENT_SHARES");
+            return new SubmitResult(null, BigDecimal.ZERO, null, "INSUFFICIENT_SHARES");
         }
         if (buy && !market) {
-            var required = price.multiply(BigDecimal.valueOf(quantity));
+            var required = price.multiply(quantity);
             if (!currencies.fund(owner, instrument.currency(), required, conversionRate)) {
-                return new SubmitResult(null, 0, null, "INSUFFICIENT_FUNDS");
+                return new SubmitResult(null, BigDecimal.ZERO, null, "INSUFFICIENT_FUNDS");
             }
             if (moveCash(owner, instrument.currency(), required) != 1) {
                 throw new IllegalStateException("Could not reserve funded cash");
@@ -98,12 +103,12 @@ class OrderService {
                         CURRENT_TIMESTAMP + make_interval(days => CAST(:days AS INTEGER)))
                 """).param("id", id).param("instrument", instrumentId).param("owner", owner)
                 .param("side", side.name()).param("type", request.type().name()).param("quantity", quantity)
-                .param("price", price).param("status", submissionStatus(0, quantity, market)).param("key", key).param("days", expiryDays).update();
-        long filled = match(id, owner, instrumentId, instrument.currency(), buy, quantity, price);
-        if (market && !buy && filled < quantity) {
-            moveShares(owner, instrumentId, filled - quantity);
+                .param("price", price).param("status", submissionStatus(BigDecimal.ZERO, quantity, market)).param("key", key).param("days", expiryDays).update();
+        BigDecimal filled = match(id, owner, instrumentId, instrument.currency(), buy, quantity, price);
+        if (market && !buy && filled.compareTo(quantity) < 0) {
+            moveShares(owner, instrumentId, filled.subtract(quantity));
         }
-        if (filled > 0) {
+        if (filled.signum() > 0) {
             jdbc.sql("UPDATE exchange_orders SET initial_filled_quantity = ? WHERE id = ?").params(filled, id).update();
         }
         return new SubmitResult(id, filled, submissionStatus(filled, quantity, market), null);
@@ -119,7 +124,7 @@ class OrderService {
     private MarketQuote quote(UUID owner, OrderController.Submission request, String currency, BigDecimal conversionRate) {
         boolean buy = request.side() == OrderController.Side.BUY;
         BigDecimal budget = buy ? currencies.budget(owner, currency, conversionRate) : null;
-        long remaining = request.quantity();
+        BigDecimal remaining = request.quantity();
         BigDecimal total = BigDecimal.ZERO;
         String priority = buy ? "limit_price ASC, priority" : "limit_price DESC, priority";
         var offers = jdbc.sql("""
@@ -129,30 +134,30 @@ class OrderService {
                   AND reservation_managed AND expires_at > CURRENT_TIMESTAMP
                 ORDER BY
                 """ + priority).params(request.instrumentId(), owner, buy ? "SELL" : "BUY")
-                .query((row, index) -> new QuoteLevel(row.getBigDecimal("limit_price"), row.getLong("remaining"))).list();
+                .query((row, index) -> new QuoteLevel(row.getBigDecimal("limit_price"), row.getBigDecimal("remaining"))).list();
         for (var offer : offers) {
-            long fill = Math.min(remaining, offer.quantity());
+            BigDecimal fill = remaining.min(offer.quantity());
             if (buy) {
-                fill = budget.divideToIntegralValue(offer.price()).min(BigDecimal.valueOf(fill)).longValueExact();
+                fill = quantities.affordable(budget, offer.price()).min(fill);
             }
-            if (fill == 0) {
+            if (fill.signum() == 0) {
                 break;
             }
-            BigDecimal cost = offer.price().multiply(BigDecimal.valueOf(fill));
+            BigDecimal cost = offer.price().multiply(fill);
             total = total.add(cost);
             if (buy) {
                 budget = budget.subtract(cost);
             }
-            remaining -= fill;
-            if (remaining == 0) {
+            remaining = remaining.subtract(fill);
+            if (remaining.signum() == 0) {
                 break;
             }
         }
-        return new MarketQuote(request.quantity() - remaining, total.stripTrailingZeros().toPlainString(), currency);
+        return new MarketQuote(request.quantity().subtract(remaining), total.stripTrailingZeros().toPlainString(), currency);
     }
 
-    record MarketQuote(long filledQuantity, String total, String currency) {}
-    private record QuoteLevel(BigDecimal price, long quantity) {}
+    record MarketQuote(BigDecimal filledQuantity, String total, String currency) {}
+    private record QuoteLevel(BigDecimal price, BigDecimal quantity) {}
 
 
     @Transactional
@@ -200,15 +205,15 @@ class OrderService {
     }
 
     private static Cancellation cancellation(java.sql.ResultSet row) throws java.sql.SQLException {
-        return new Cancellation(row.getObject("instrument_id", UUID.class), row.getString("side"), row.getLong("remaining"),
+        return new Cancellation(row.getObject("instrument_id", UUID.class), row.getString("side"), row.getBigDecimal("remaining"),
                 row.getBigDecimal("limit_price"), row.getString("status"), row.getBoolean("reservation_managed"),
                 row.getString("currency"));
     }
 
     private void release(UUID owner, Cancellation order) {
         int released = "BUY".equals(order.side())
-                ? moveCash(owner, order.currency(), order.price().multiply(BigDecimal.valueOf(-order.remaining())))
-                : moveShares(owner, order.instrumentId(), -order.remaining());
+                ? moveCash(owner, order.currency(), order.price().multiply(order.remaining().negate()))
+                : moveShares(owner, order.instrumentId(), order.remaining().negate());
         if (released != 1) {
             throw new IllegalStateException("Order reservation is inconsistent");
         }
@@ -229,7 +234,7 @@ class OrderService {
                     var price = row.getBigDecimal("limit_price");
                     var item = new OrderSummary(row.getObject("id", UUID.class), row.getObject("instrument_id", UUID.class),
                             row.getString("symbol"), row.getString("currency"), row.getString("side"), row.getString("order_type"),
-                            row.getLong("quantity"), row.getLong("filled_quantity"),
+                            row.getBigDecimal("quantity"), row.getBigDecimal("filled_quantity"),
                             price == null ? null : price.stripTrailingZeros().toPlainString(), row.getString("status"),
                             row.getObject("expires_at", OffsetDateTime.class),
                             row.getBigDecimal("filled_value").stripTrailingZeros().toPlainString());
@@ -240,24 +245,24 @@ class OrderService {
     }
 
     record OrderSummary(UUID id, UUID instrumentId, String symbol, String currency, String side, String type,
-                        long quantity, long filledQuantity, String price, String status, OffsetDateTime expiresAt, String filledValue) {}
+                        BigDecimal quantity, BigDecimal filledQuantity, String price, String status, OffsetDateTime expiresAt, String filledValue) {}
     record OrderPage(List<OrderSummary> items, String nextCursor) {}
     private record OrderRow(long priority, OrderSummary summary) {}
 
-    private void lockMatching() {
+    void lockMatching() {
         // Settlement updates balances shared across instruments. Serialize order writes while those balances are moved.
         jdbc.sql("SELECT 1 FROM pg_advisory_xact_lock(173521, 1)").query(Integer.class).single();
     }
 
-    private long match(UUID orderId, UUID owner, UUID instrument, String currency, boolean buy,
-                       long quantity, BigDecimal limit) {
+    private BigDecimal match(UUID orderId, UUID owner, UUID instrument, String currency, boolean buy,
+                       BigDecimal quantity, BigDecimal limit) {
         String makerSelection = buy
                 ? "side = 'SELL' AND (CAST(:limit AS NUMERIC) IS NULL OR limit_price <= :limit) ORDER BY limit_price ASC, priority"
                 : "side = 'BUY' AND (CAST(:limit AS NUMERIC) IS NULL OR limit_price >= :limit) ORDER BY limit_price DESC, priority";
         boolean marketBuy = buy && limit == null;
         BigDecimal budget = marketBuy ? currencies.available(owner, currency) : null;
-        long remaining = quantity;
-        while (remaining > 0) {
+        BigDecimal remaining = quantity;
+        while (remaining.signum() > 0) {
             var maker = jdbc.sql("""
                     SELECT id, trader_id, quantity - filled_quantity AS remaining, limit_price
                     FROM exchange_orders
@@ -266,19 +271,19 @@ class OrderService {
                     """ + makerSelection + " LIMIT 1")
                     .param("instrument", instrument).param("owner", owner).param("limit", limit)
                     .query((row, index) -> new Maker(row.getObject("id", UUID.class),
-                            row.getObject("trader_id", UUID.class), row.getLong("remaining"), row.getBigDecimal("limit_price")))
+                            row.getObject("trader_id", UUID.class), row.getBigDecimal("remaining"), row.getBigDecimal("limit_price")))
                     .optional().orElse(null);
             if (maker == null) {
                 break;
             }
 
-            long fill = Math.min(remaining, maker.remaining());
+            BigDecimal fill = remaining.min(maker.remaining());
             if (marketBuy) {
-                fill = budget.divideToIntegralValue(maker.price()).min(BigDecimal.valueOf(fill)).longValueExact();
-                if (fill == 0) {
+                fill = quantities.affordable(budget, maker.price()).min(fill);
+                if (fill.signum() == 0) {
                     break;
                 }
-                BigDecimal cost = maker.price().multiply(BigDecimal.valueOf(fill));
+                BigDecimal cost = maker.price().multiply(fill);
                 if (moveCash(owner, currency, cost) != 1) {
                     throw new IllegalStateException("Market buy balance changed during settlement");
                 }
@@ -300,22 +305,22 @@ class OrderService {
                                       WHEN order_type = 'MARKET' THEN 'CANCELLED' ELSE 'OPEN' END
                     WHERE id IN (:maker, :taker)
                     """).param("fill", fill).param("maker", maker.id()).param("taker", orderId).update();
-            remaining -= fill;
+            remaining = remaining.subtract(fill);
         }
-        return quantity - remaining;
+        return quantity.subtract(remaining);
     }
 
-    private static String submissionStatus(long filled, long quantity, boolean market) {
-        if (filled == quantity) {
+    private static String submissionStatus(BigDecimal filled, BigDecimal quantity, boolean market) {
+        if (filled.compareTo(quantity) == 0) {
             return "FILLED";
         }
         return market ? "CANCELLED" : "OPEN";
     }
 
-    private void settle(UUID instrument, String currency, UUID buyer, UUID seller, long fill,
+    private void settle(UUID instrument, String currency, UUID buyer, UUID seller, BigDecimal fill,
                         BigDecimal bid, BigDecimal executionPrice) {
-        BigDecimal reserved = bid.multiply(BigDecimal.valueOf(fill));
-        BigDecimal proceeds = executionPrice.multiply(BigDecimal.valueOf(fill));
+        BigDecimal reserved = bid.multiply(fill);
+        BigDecimal proceeds = executionPrice.multiply(fill);
         int buyerUpdated = jdbc.sql("""
                 UPDATE cash_balances SET reserved = reserved - :reserved, available = available + :refund
                 WHERE account_id = :buyer AND currency = :currency AND reserved >= :reserved
@@ -356,7 +361,7 @@ class OrderService {
                 """).param("delta", amount).param("owner", owner).param("currency", currency).update();
     }
 
-    private int moveShares(UUID owner, UUID instrument, long quantity) {
+    private int moveShares(UUID owner, UUID instrument, BigDecimal quantity) {
         return jdbc.sql("""
                 UPDATE share_balances SET available = available - :delta, reserved = reserved + :delta
                 WHERE account_id = :owner AND instrument_id = :instrument
@@ -364,12 +369,12 @@ class OrderService {
                 """).param("delta", quantity).param("owner", owner).param("instrument", instrument).update();
     }
 
-    record SubmitResult(UUID id, long filled, String status, String error) {}
+    record SubmitResult(UUID id, BigDecimal filled, String status, String error) {}
     private record Instrument(UUID issuer, String currency) {}
-    private record Previous(UUID id, UUID instrumentId, String side, String type, long quantity, BigDecimal price, long filled, Integer expiryDays) {}
-    private record Maker(UUID id, UUID owner, long remaining, BigDecimal price) {}
+    private record Previous(UUID id, UUID instrumentId, String side, String type, BigDecimal quantity, BigDecimal price, BigDecimal filled, Integer expiryDays) {}
+    private record Maker(UUID id, UUID owner, BigDecimal remaining, BigDecimal price) {}
     private record ExpiringOrder(UUID id, UUID owner, Cancellation reservation) {}
-    private record Cancellation(UUID instrumentId, String side, long remaining, BigDecimal price,
+    private record Cancellation(UUID instrumentId, String side, BigDecimal remaining, BigDecimal price,
                                 String status, boolean managed, String currency) {}
 }
 

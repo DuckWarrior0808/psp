@@ -37,8 +37,18 @@ class AuthService {
         return inserted == 1 ? new AuthController.Account(id, accountType) : null;
     }
 
+    AuthController.Account createSystemAccount(String email, AuthController.AccountType type) {
+        var id = UUID.randomUUID();
+        int inserted = jdbc.sql("""
+                INSERT INTO accounts (id, email, password_hash, account_type, display_name, system_account)
+                VALUES (?, ?, ?, ?, 'GLAMM Market Simulator', TRUE)
+                ON CONFLICT (lower(email)) DO NOTHING
+                """).params(id, email, dummyHash, type.name()).update();
+        return inserted == 1 ? new AuthController.Account(id, type) : null;
+    }
+
     AuthController.Session login(String email, String password) {
-        var account = jdbc.sql("SELECT id, password_hash, account_type FROM accounts WHERE lower(email) = lower(?)")
+        var account = jdbc.sql("SELECT id, password_hash, account_type FROM accounts WHERE lower(email) = lower(?) AND NOT system_account")
                 .param(email)
                 .query((row, index) -> new StoredAccount(row.getObject("id", UUID.class), row.getString("password_hash"),
                         AuthController.AccountType.valueOf(row.getString("account_type"))))

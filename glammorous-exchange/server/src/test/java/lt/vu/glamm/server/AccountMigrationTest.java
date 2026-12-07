@@ -28,7 +28,7 @@ class AccountMigrationTest {
                           "--GLAMM_DB_USER=postgres", "--GLAMM_DB_PASSWORD=", "--server.port=0", "--glamm.fx.eur-usd=1.25")) {
             var database = context.getBean(DataSource.class);
             var flyway = context.getBean(Flyway.class);
-            assertEquals("17", flyway.info().current().getVersion().getVersion());
+            assertEquals("21", flyway.info().current().getVersion().getVersion());
             assertEquals(0, flyway.migrate().migrationsExecuted);
 
             try (var connection = database.getConnection();

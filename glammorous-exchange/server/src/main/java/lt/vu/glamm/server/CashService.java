@@ -18,10 +18,12 @@ import org.springframework.transaction.annotation.Transactional;
 class CashService {
     private final JdbcClient jdbc;
     private final CurrencyService currencies;
+    private final SandboxDeposits deposits;
 
-    CashService(JdbcClient jdbc, CurrencyService currencies) {
+    CashService(JdbcClient jdbc, CurrencyService currencies, SandboxDeposits deposits) {
         this.jdbc = jdbc;
         this.currencies = currencies;
+        this.deposits = deposits;
     }
 
     @Transactional
@@ -47,7 +49,13 @@ class CashService {
         if (!primary.equals(currency)) {
             return new TransferResult(null, "CURRENCY_MUST_MATCH_PRIMARY");
         }
+        String reference = null;
         if (direction == CashController.Direction.DEPOSIT) {
+            var authorization = deposits.authorize(account, currency, amount, key);
+            if (authorization.error() != null) {
+                return new TransferResult(null, authorization.error());
+            }
+            reference = authorization.reference();
             jdbc.sql("""
                     INSERT INTO cash_balances (account_id, currency, available) VALUES (?, ?, ?)
                     ON CONFLICT (account_id, currency)
@@ -67,13 +75,21 @@ class CashService {
         }
 
         var created = jdbc.sql("""
-                INSERT INTO cash_transfers (id, account_id, currency, direction, amount, idempotency_key)
-                VALUES (:id, :account, :currency, :direction, :amount, :key)
+                INSERT INTO cash_transfers (id, account_id, currency, direction, amount, idempotency_key, sandbox_reference)
+                VALUES (:id, :account, :currency, :direction, :amount, :key, :reference)
                 RETURNING id, direction, amount, currency, created_at
                 """).param("id", UUID.randomUUID()).param("account", account).param("currency", currency)
-                .param("direction", direction.name()).param("amount", amount).param("key", key)
+                .param("direction", direction.name()).param("amount", amount).param("key", key).param("reference", reference)
                 .query(CashService::entry).single();
         return new TransferResult(created, null);
+    }
+
+    void seedSimulationBalance(UUID account, BigDecimal amount) {
+        jdbc.sql("""
+                INSERT INTO cash_balances (account_id, currency, available)
+                SELECT id, 'EUR', :amount FROM accounts WHERE id = :account AND system_account
+                ON CONFLICT (account_id, currency) DO NOTHING
+                """).param("account", account).param("amount", amount).update();
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -87,11 +103,11 @@ class CashService {
                 WHERE b.account_id = ? AND (b.available > 0 OR b.reserved > 0)
                 ORDER BY i.symbol
                 """).param(account).query((row, index) -> {
-                    long available = row.getLong("available");
-                    long reserved = row.getLong("reserved");
+                    var available = row.getBigDecimal("available").stripTrailingZeros();
+                    var reserved = row.getBigDecimal("reserved").stripTrailingZeros();
                     var cost = row.getBigDecimal("invested_cost");
                     var price = row.getBigDecimal("price");
-                    var value = price == null ? null : price.multiply(BigDecimal.valueOf(available + reserved));
+                    var value = price == null ? null : price.multiply(available.add(reserved));
                     var profit = value == null ? null : value.subtract(cost);
                     return new CashController.Holding(row.getObject("id", UUID.class), row.getString("symbol"),
                             available, reserved, row.getString("currency"), decimal(cost),

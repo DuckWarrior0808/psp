@@ -96,7 +96,7 @@ class CurrencyService {
     BigDecimal budget(UUID owner, String currency, BigDecimal conversionRate) {
         var available = available(owner, currency);
         return conversionRate == null ? available
-                : available.add(available(owner, other(currency)).multiply(conversionRate).setScale(8, RoundingMode.DOWN));
+                : available.add(available(owner, other(currency)).setScale(8, RoundingMode.DOWN).multiply(conversionRate).setScale(8, RoundingMode.DOWN));
     }
 
     // Call while holding the account write lock and inside the operation's transaction.

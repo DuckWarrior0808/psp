@@ -30,11 +30,13 @@ class InstrumentController {
     private final AuthService auth;
     private final InstrumentService instruments;
     private final OrderBookService orderBooks;
+    private final ListingRequests listings;
 
-    InstrumentController(AuthService auth, InstrumentService instruments, OrderBookService orderBooks) {
+    InstrumentController(AuthService auth, InstrumentService instruments, OrderBookService orderBooks, ListingRequests listings) {
         this.auth = auth;
         this.instruments = instruments;
         this.orderBooks = orderBooks;
+        this.listings = listings;
     }
 
     @PostMapping
@@ -63,6 +65,12 @@ class InstrumentController {
 
         var normalized = new Issuance(symbol, name, currency, request.initialShareQuantity(),
                 new BigDecimal(request.initialPrice()).stripTrailingZeros().toPlainString());
+        if (listings.reviewRequired()) {
+            var requestRecord = listings.queue(account.id(), normalized, key);
+            return requestRecord == null ? problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT",
+                    "The idempotency key is already associated with a different listing request.")
+                    : ResponseEntity.accepted().body(requestRecord);
+        }
         var result = instruments.issue(account.id(), normalized, key);
         if (result.conflict() != null) {
             return problem(HttpStatus.CONFLICT, result.conflict(), "The symbol or idempotency key is already in use.");

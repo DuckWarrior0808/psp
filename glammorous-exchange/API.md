@@ -6,7 +6,7 @@ This draft defines the interface for the JavaFX client and Spring Boot server. R
 
 Use JSON over HTTP for commands and queries. The local server defaults to `http://localhost:8080`. Use TLS for deployment. Business routes use `/api/v1`. The current health route remains `GET /api/health` and returns HTTP 200 with `{"service":"glamm-server","status":"UP"}`.
 
-Use UUID strings for resource IDs, RFC 3339 UTC timestamps, integer share quantities, and decimal strings for prices and cash amounts. Include the ISO 4217 currency code in monetary responses. Page collection responses with `limit` and an opaque `cursor`. A null or absent next cursor indicates the last page.
+Use UUID strings for resource IDs, RFC 3339 UTC timestamps, decimal share quantities (whole shares by default), and decimal strings for prices and cash amounts. Include the ISO 4217 currency code in monetary responses. Page collection responses with `limit` and an opaque `cursor`. A null or absent next cursor indicates the last page.
 
 Return validation and domain errors as `application/problem+json`, with `status`, `title`, `detail`, and a stable application `code`. Use 400 for malformed requests, 401 for missing or expired authentication, 403 for denied actions, 404 for absent resources, and 409 for conflicting state.
 
@@ -48,3 +48,19 @@ The server acknowledges each subscription and sends an initial snapshot. It chec
 
 Price-time priority, positive whole shares and atomic reservation, matching and settlement are the baseline. A limit order may remain open after a partial fill. The current market order policy requires confirmation for a partial execution and cancels the rest. The primary currency is EUR or USD, and simulated conversion uses reference exchange rates. Cash transfers describe a simulated ledger, pending any explicit payment requirements.
 
+
+## Stop-limit orders and alerts
+
+- POST /api/v1/stop-orders accepts instrumentId, side, quantity, triggerPrice, limitPrice and expirationDays (1–90). A BUY stop observes trades at or above the trigger; a SELL stop observes trades at or below it. On a new matching trade, it submits a limit order at the given limit and keeps the original expiry. Assets are reserved on trigger. If the limit order cannot be placed, the stop is recorded as rejected with the reason.
+- GET /api/v1/stop-orders returns the current account's latest stop orders. DELETE /api/v1/stop-orders/{id} cancels a waiting stop. The response includes resultOrderId once the limit order is created.
+- POST /api/v1/price-alerts accepts instrumentId, direction (ABOVE or BELOW) and targetPrice. Alerts are private and retained with the triggering trade price and time. GET /api/v1/price-alerts lists them; DELETE /api/v1/price-alerts/{id} cancels a waiting alert.
+
+## Optional listing review
+
+With approval enabled, POST /api/v1/instruments returns 202 and creates a pending listing request. Issuers can see their requests at GET /api/v1/listing-requests. Administrators can review requests and POST /api/v1/listing-requests/{id}/decision with approved and an optional reason (required on rejection). Approval creates the instrument and its initial sell order in one transaction.
+
+## Sandbox deposits
+
+When a Stripe test secret is configured, a deposit must include an idempotency key and use two decimal places. The exchange credits a successful sandbox PaymentIntent only. The test payment method is supplied by the server; the client provides no card details. Withdrawals remain simulated ledger entries.
+
+Fractional mode accepts quantities up to eight decimal places for market, limit and stop-limit orders. In the default mode, new orders require whole shares.

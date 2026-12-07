@@ -26,7 +26,7 @@ class AuthController {
     ResponseEntity<?> register(@RequestBody Registration request) {
         if (!validEmail(request.email()) || !validPassword(request.password())
                 || request.password().length() < 12 || request.accountType() == null || request.displayName() == null
-                || request.displayName().isBlank() || request.displayName().strip().length() > 120
+                || request.accountType() == AccountType.ADMIN || request.displayName().isBlank() || request.displayName().strip().length() > 120
                 || request.displayName().codePoints().anyMatch(Character::isISOControl)) {
             return problem(HttpStatus.BAD_REQUEST, "INVALID_REGISTRATION",
                     "Provide a name, email, password of 12 to 128 characters and a valid account type.");
@@ -87,7 +87,7 @@ class AuthController {
         return response.body(problem);
     }
 
-    enum AccountType { TRADER, COMPANY }
+    enum AccountType { TRADER, COMPANY, ADMIN }
 
     record Registration(String email, String password, AccountType accountType, String displayName) {}
     record Credentials(String email, String password) {}

@@ -57,8 +57,18 @@ class CashController {
 
         var result = cash.transfer(account.id(), currency, request.direction(), amount, key);
         if (result.conflict() != null) {
-            return problem(HttpStatus.CONFLICT, result.conflict(),
+            HttpStatus status = switch (result.conflict()) {
+                case "DEPOSIT_KEY_REQUIRED", "INVALID_SANDBOX_AMOUNT" -> HttpStatus.BAD_REQUEST;
+                case "DEPOSIT_PROVIDER_DECLINED" -> HttpStatus.UNPROCESSABLE_CONTENT;
+                case "DEPOSIT_PROVIDER_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
+                default -> HttpStatus.CONFLICT;
+            };
+            return problem(status, result.conflict(),
                     switch (result.conflict()) {
+                        case "DEPOSIT_KEY_REQUIRED" -> "Send an Idempotency-Key for sandbox deposits.";
+                        case "INVALID_SANDBOX_AMOUNT" -> "Use two decimal places and an amount within the sandbox limits.";
+                        case "DEPOSIT_PROVIDER_DECLINED" -> "The sandbox deposit was declined.";
+                        case "DEPOSIT_PROVIDER_UNAVAILABLE" -> "The sandbox is unavailable. Retry with the same idempotency key.";
                         case "CURRENCY_MUST_MATCH_PRIMARY" -> "Use the account primary currency for cash transfers.";
                         case "INSUFFICIENT_FUNDS" -> "The withdrawal exceeds the available balance.";
                         default -> "The key is already associated with a different transfer.";
@@ -106,7 +116,7 @@ class CashController {
     record TransferRequest(Direction direction, String amount, String currency) {}
     record Entry(UUID id, Direction direction, String amount, String currency, OffsetDateTime createdAt) {}
     record Balance(String currency, String available, String reserved) {}
-    record Holding(UUID instrumentId, String symbol, long available, long reserved, String currency,
+    record Holding(UUID instrumentId, String symbol, BigDecimal available, BigDecimal reserved, String currency,
                    String investedCost, String marketValue, String profitLoss, String returnPercentage) {}
     record CurrencyPreference(String currency) {}
     record Valuation(String cash, String investedCost, String investedValue, String total,

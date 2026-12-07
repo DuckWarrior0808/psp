@@ -103,3 +103,30 @@ The default connection is `jdbc:postgresql://localhost:5432/glamm` as `glamm`. S
 - Market orders execute immediately and cancel unfilled quantity. The server serializes order writes during settlement.
 - Simulated EUR/USD conversion uses cached ECB reference rates from Frankfurter. Portfolio valuation is shown in the selected primary currency.
 - Trades and cash transfers are simulated.
+
+## Optional features
+
+- In **Market tools**, place stop-limit orders and add private price alerts. Stops submit a limit order only after a new trade reaches the trigger.
+- In **Portfolio**, use **Export portfolio CSV**. **Settings** includes theme and text size.
+- To require administrator approval before listing, set GLAMM_LISTING_APPROVAL_REQUIRED=true and set GLAMM_ADMIN_EMAIL and a password of 12 to 128 characters in GLAMM_ADMIN_PASSWORD before starting the server. An administrator signs in normally and uses **Listing review**. Public registration has no administrator option. Keep the bootstrap password outside the repository.
+- To route deposits through Stripe Sandbox, set GLAMM_PAYMENTS_STRIPE_TEST_KEY to a secret key beginning with sk_test_. No card details are entered in GLAMM. The default deposit flow stays local and simulated.
+- Set GLAMM_SIMULATOR_ENABLED=true to generate demo orders for the dedicated SIMEX instrument. This is disabled by default.
+- Set GLAMM_TRADING_FRACTIONAL_ENABLED=true to permit trade quantities of up to eight decimal places. Issuance continues to create whole shares.
+
+## macOS and Linux launch
+
+Install JDK 21, Maven and PostgreSQL. Create the glamm role and database using the PostgreSQL section above. Maven selects the JavaFX native artifacts for the operating system.
+
+Start the backend from the project root using a shell such as Bash or Zsh:
+
+```sh
+read -s GLAMM_DB_PASSWORD
+export GLAMM_DB_PASSWORD
+mvn -pl server spring-boot:run -Dspring-boot.run.profiles=postgres
+```
+
+Open a second terminal at the same project root and run:
+
+```sh
+mvn -pl client javafx:run
+```

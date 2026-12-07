@@ -39,7 +39,7 @@ class InstrumentService {
                     """).params(issuer, id, request.initialShareQuantity()).update();
             var issuerAccount = new AuthController.Account(issuer, AuthController.AccountType.COMPANY);
             var offer = new OrderController.Submission(id, OrderController.Side.SELL, OrderController.Type.LIMIT,
-                    request.initialShareQuantity(), request.initialPrice(), 90, null, null);
+                    BigDecimal.valueOf(request.initialShareQuantity()), request.initialPrice(), 90, null, null);
             if (orders.submit(issuerAccount, offer, price, null).error() != null) {
                 throw new IllegalStateException("Could not place the initial share offering");
             }

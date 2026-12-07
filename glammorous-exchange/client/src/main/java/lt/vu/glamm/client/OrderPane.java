@@ -1,5 +1,6 @@
 package lt.vu.glamm.client;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -48,7 +49,7 @@ final class OrderPane extends VBox {
         side.getSelectionModel().selectFirst();
         type.getItems().addAll("LIMIT", "MARKET");
         type.getSelectionModel().selectFirst();
-        quantity.setPromptText("Whole shares");
+        quantity.setPromptText("Shares");
         quantity.setPrefColumnCount(8);
         price.setPromptText("Limit price");
         price.setPrefColumnCount(9);
@@ -103,8 +104,8 @@ final class OrderPane extends VBox {
             }
             for (var item : response.path("items")) {
                 history.getItems().add(new Order(item.path("id").stringValue(), item.path("symbol").stringValue(),
-                        item.path("side").stringValue(), item.path("type").stringValue(), item.path("quantity").asLong(),
-                        item.path("filledQuantity").asLong(), item.path("price").stringValue(), item.path("status").stringValue(),
+                        item.path("side").stringValue(), item.path("type").stringValue(), item.path("quantity").decimalValue(),
+                        item.path("filledQuantity").decimalValue(), item.path("price").stringValue(), item.path("status").stringValue(),
                         item.path("filledValue").stringValue(), item.path("currency").stringValue(),
                         item.path("expiresAt").stringValue()));
             }
@@ -121,14 +122,15 @@ final class OrderPane extends VBox {
     }
 
     private void submitOrder() {
-        long number;
+        BigDecimal number;
         try {
-            number = Long.parseLong(quantity.getText().strip());
-            if (number <= 0) {
+            number = new BigDecimal(quantity.getText().strip());
+            if (number.signum() <= 0 || number.stripTrailingZeros().scale() > 8
+                    || number.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0) {
                 throw new NumberFormatException();
             }
         } catch (NumberFormatException invalid) {
-            status.setText("Enter a positive whole number of shares.");
+            status.setText("Enter a positive quantity with at most eight decimal places.");
             return;
         }
         var body = new LinkedHashMap<String, Object>();
@@ -167,11 +169,11 @@ final class OrderPane extends VBox {
                 if (closed) {
                     return;
                 }
-                long fill = quote.path("filledQuantity").asLong();
-                if (fill > 0 && fill < number) {
+                var fill = quote.path("filledQuantity").decimalValue();
+                if (fill.signum() > 0 && fill.compareTo(number) < 0) {
                     String total = quote.path("total").stringValue();
                     var confirmation = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.CONFIRMATION,
-                            fill + " of " + number + " shares can be filled for " + total + " "
+                            display(fill) + " of " + display(number) + " shares can be filled for " + total + " "
                                     + quote.path("currency").stringValue() + ". Execute this partial order?",
                             javafx.scene.control.ButtonType.OK, javafx.scene.control.ButtonType.CANCEL);
                     confirmation.initOwner(getScene().getWindow());
@@ -194,7 +196,7 @@ final class OrderPane extends VBox {
         }
     }
 
-    private void sendOrder(long number, Map<String, Object> body) {
+    private void sendOrder(BigDecimal number, Map<String, Object> body) {
         ClientApplication.complete(api.post(PATH, body, token, pendingKey), response -> {
             if (closed) {
                 return;
@@ -202,7 +204,7 @@ final class OrderPane extends VBox {
             pendingOrder = null;
             pendingKey = null;
             mutationComplete(response.path("status").stringValue() + "  ·  "
-                    + response.path("filledQuantity").asLong() + " of " + number + " shares filled");
+                    + display(response.path("filledQuantity").decimalValue()) + " of " + display(number) + " shares filled");
         }, this::mutationFailed);
     }
 
@@ -243,12 +245,16 @@ final class OrderPane extends VBox {
         more.setDisable(loading || cursor == null);
     }
 
-    private record Order(String id, String symbol, String side, String type, long quantity,
-                         long filled, String price, String status, String value, String currency, String expiresAt) {
+    private static String display(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
+    }
+
+    private record Order(String id, String symbol, String side, String type, BigDecimal quantity,
+                         BigDecimal filled, String price, String status, String value, String currency, String expiresAt) {
         @Override public String toString() {
             return symbol + "  ·  " + side + " " + type + (price == null ? "" : " @ " + price)
-                    + "  ·  " + filled + "/" + quantity + " filled  ·  " + status
-                    + (filled == 0 ? "" : "  ·  " + value + " " + currency)
+                    + "  ·  " + display(filled) + "/" + display(quantity) + " filled  ·  " + status
+                    + (filled.signum() == 0 ? "" : "  ·  " + value + " " + currency)
                     + ("OPEN".equals(status) && expiresAt != null
                             ? "  ·  expires " + java.time.OffsetDateTime.parse(expiresAt).toLocalDate() : "");
         }

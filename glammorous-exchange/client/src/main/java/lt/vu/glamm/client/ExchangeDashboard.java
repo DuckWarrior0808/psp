@@ -40,6 +40,9 @@ final class ExchangeDashboard extends BorderPane {
     private final String token;
     private final Runnable signedOut;
     private final boolean companyAccount;
+    private final boolean adminAccount;
+    private final java.util.prefs.Preferences preferences = java.util.prefs.Preferences.userNodeForPackage(ExchangeDashboard.class);
+    private JsonNode latestPortfolio;
     private final ListView<String> listedStocks = new ListView<>();
     private final Label companyValue = new Label();
     private final Label status = new Label();
@@ -54,6 +57,7 @@ final class ExchangeDashboard extends BorderPane {
     private final ComboBox<String> interval = new ComboBox<>();
     private final LineChart<String, Number> chart;
     private final OrderPane orders;
+    private final MarketToolsPane marketTools;
     private long catalogRequest;
     private String query = "";
     private final Label marketPrice = new Label();
@@ -76,7 +80,9 @@ final class ExchangeDashboard extends BorderPane {
         this.token = token;
         this.signedOut = signedOut;
         this.companyAccount = "COMPANY".equals(accountType);
+        this.adminAccount = "ADMIN".equals(accountType);
         orders = new OrderPane(api, token, this::refreshMarket);
+        marketTools = new MarketToolsPane(api, token);
         reconnect.setOnFinished(event -> connectLive());
 
         var heading = new Label("GLAMMorous Exchange");
@@ -112,7 +118,7 @@ final class ExchangeDashboard extends BorderPane {
         if (companyAccount) {
             var issue = new Button("Issue shares");
             issue.setOnAction(event -> actions.issue(getScene().getWindow(), () -> {
-                status.setText("Shares issued.");
+                status.setText("Listing submitted.");
                 loadCatalog(null);
                 loadPortfolio();
                 loadCompany();
@@ -154,6 +160,21 @@ final class ExchangeDashboard extends BorderPane {
                 }, this::showError));
         valuation.setWrapText(true);
         var cashPanel = section("Cash balances", cash, new HBox(6, primaryCurrency, saveCurrency), valuation);
+        var export = new Button("Export portfolio CSV");
+        export.setOnAction(event -> {
+            if (latestPortfolio == null) {
+                status.setText("Load the portfolio before exporting.");
+                return;
+            }
+            try {
+                if (PortfolioReport.save(getScene().getWindow(), latestPortfolio)) {
+                    status.setText("Portfolio report saved.");
+                }
+            } catch (java.io.IOException error) {
+                status.setText("The portfolio report could not be saved.");
+            }
+        });
+        cashPanel.getChildren().add(export);
         if ("TRADER".equals(accountType)) {
             var transfer = new Button("Simulated cash transfer");
             transfer.disableProperty().bind(primaryCurrency.disabledProperty());
@@ -181,6 +202,25 @@ final class ExchangeDashboard extends BorderPane {
             });
             marketTabs.getTabs().add(companyTab);
         }
+        var toolsTab = new Tab("Market tools", marketTools);
+        toolsTab.setOnSelectionChanged(event -> marketTools.setForeground(toolsTab.isSelected()));
+        if (!adminAccount) {
+            marketTabs.getTabs().add(toolsTab);
+        } else {
+            marketTabs.getTabs().removeIf(tab -> "Orders".equals(tab.getText()));
+        }
+        if (adminAccount || companyAccount) {
+            var review = new ListingReviewPane(api, token, adminAccount);
+            var reviewTab = new Tab(adminAccount ? "Listing review" : "Listing requests", review);
+            reviewTab.setOnSelectionChanged(event -> {
+                if (reviewTab.isSelected()) {
+                    review.refresh();
+                }
+            });
+            marketTabs.getTabs().add(reviewTab);
+        }
+        marketTabs.getTabs().add(new Tab("Settings", settings()));
+        applyPreferences();
         marketTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         VBox.setVgrow(marketTabs, Priority.ALWAYS);
         var detail = new VBox(12, selectedName, marketPrice, marketTabs);
@@ -197,6 +237,9 @@ final class ExchangeDashboard extends BorderPane {
 
     void load() {
         connectLive();
+        if (!adminAccount) {
+            marketTools.start();
+        }
         orders.refresh();
         loadCatalog(null);
         loadPortfolio();
@@ -254,6 +297,7 @@ final class ExchangeDashboard extends BorderPane {
 
     private void loadInstrument(Instrument selected) {
         orders.selectInstrument(selected == null ? null : selected.id());
+        marketTools.selectInstrument(selected == null ? null : selected.id());
         syncBookSubscription(selected);
         bids.getItems().clear();
         asks.getItems().clear();
@@ -319,6 +363,36 @@ final class ExchangeDashboard extends BorderPane {
                 });
     }
 
+    private VBox settings() {
+        var dark = new javafx.scene.control.CheckBox("Dark theme");
+        dark.setSelected(preferences.getBoolean("dark", false));
+        var textSize = new ComboBox<Integer>();
+        textSize.getItems().addAll(12, 13, 15, 17, 19);
+        textSize.setValue(preferences.getInt("textSize", 13));
+        dark.setOnAction(event -> {
+            preferences.putBoolean("dark", dark.isSelected());
+            applyPreferences();
+        });
+        textSize.setOnAction(event -> {
+            preferences.putInt("textSize", textSize.getValue());
+            applyPreferences();
+        });
+        var label = new Label("Text size");
+        label.setLabelFor(textSize);
+        var panel = new VBox(10, dark, new HBox(8, label, textSize));
+        panel.setPadding(new Insets(16));
+        return panel;
+    }
+
+    private void applyPreferences() {
+        setStyle("-fx-font-size: " + preferences.getInt("textSize", 13) + "px;");
+        getStyleClass().remove("dark");
+        if (preferences.getBoolean("dark", false)) {
+            getStyleClass().add("dark");
+        }
+    }
+
+
     private void loadCompany() {
         if (!companyAccount) {
             return;
@@ -354,6 +428,7 @@ final class ExchangeDashboard extends BorderPane {
     }
 
     private void showPortfolio(JsonNode response) {
+        latestPortfolio = response;
         String code = response.path("primaryCurrency").stringValue();
         savedCurrency = code;
         if (code != null && primaryCurrency.isDisabled()) {
@@ -374,8 +449,8 @@ final class ExchangeDashboard extends BorderPane {
         }
         for (var holding : response.path("shares")) {
             shares.getItems().add(holding.path("symbol").stringValue() + "  ·  "
-                    + holding.path("available").asLong() + " available  /  "
-                    + holding.path("reserved").asLong() + " reserved  ·  "
+                    + holding.path("available").decimalValue().stripTrailingZeros().toPlainString() + " available  /  "
+                    + holding.path("reserved").decimalValue().stripTrailingZeros().toPlainString() + " reserved  ·  "
                     + amount(holding, "marketValue", holding.path("currency").stringValue()));
         }
     }
@@ -400,6 +475,7 @@ final class ExchangeDashboard extends BorderPane {
     private void closeDashboard() {
         closed = true;
         orders.deactivate();
+        marketTools.stop();
         reconnect.stop();
         if (live != null) {
             live.abort();
@@ -540,7 +616,7 @@ final class ExchangeDashboard extends BorderPane {
     private static void showLevels(ListView<String> target, JsonNode levels, String currency) {
         for (var level : levels) {
             target.getItems().add(level.path("price").stringValue() + " " + currency
-                    + "  ·  " + level.path("quantity").bigIntegerValue() + " shares");
+                    + "  ·  " + level.path("quantity").decimalValue().stripTrailingZeros().toPlainString() + " shares");
         }
     }
 

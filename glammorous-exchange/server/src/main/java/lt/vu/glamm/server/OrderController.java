@@ -26,10 +26,12 @@ class OrderController {
     private static final Pattern KEY = Pattern.compile("[!-~]{1,128}");
     private final AuthService auth;
     private final OrderService orders;
+    private final TradingQuantity quantities;
 
-    OrderController(AuthService auth, OrderService orders) {
+    OrderController(AuthService auth, OrderService orders, TradingQuantity quantities) {
         this.auth = auth;
         this.orders = orders;
+        this.quantities = quantities;
     }
 
     @PostMapping
@@ -41,7 +43,7 @@ class OrderController {
             return error("INVALID_SESSION");
         }
         if (request.instrumentId() == null || request.side() == null || request.type() == null
-                || request.quantity() == null || request.quantity() <= 0 || (key != null && !KEY.matcher(key).matches())) {
+                || !quantities.valid(request.quantity()) || (key != null && !KEY.matcher(key).matches())) {
             return error("INVALID_ORDER");
         }
 
@@ -62,8 +64,8 @@ class OrderController {
             return error("INVALID_ORDER");
         }
         if (request.confirmedQuantity() != null || request.confirmedTotal() != null) {
-            if (request.type() != Type.MARKET || request.confirmedQuantity() == null || request.confirmedQuantity() <= 0
-                    || request.confirmedTotal() == null || !request.confirmedTotal().matches("[0-9]{1,32}(?:\\.[0-9]{1,8})?")) {
+            if (request.type() != Type.MARKET || !quantities.valid(request.confirmedQuantity())
+                    || request.confirmedTotal() == null || !request.confirmedTotal().matches("[0-9]{1,32}(?:\\.[0-9]{1,16})?")) {
                 return error("INVALID_ORDER");
             }
         }
@@ -82,7 +84,7 @@ class OrderController {
             return error("INVALID_SESSION");
         }
         if (request.instrumentId() == null || request.side() == null || request.type() != Type.MARKET
-                || request.quantity() == null || request.quantity() <= 0 || request.price() != null
+                || !quantities.valid(request.quantity()) || request.price() != null
                 || request.expirationDays() != null) {
             return error("INVALID_ORDER");
         }
@@ -119,7 +121,8 @@ class OrderController {
     private static ResponseEntity<?> error(String code) {
         return switch (code) {
             case "INVALID_SESSION" -> problem(HttpStatus.UNAUTHORIZED, code, "A valid bearer token is required.");
-            case "INVALID_ORDER" -> problem(HttpStatus.BAD_REQUEST, code, "Provide a side and positive whole share quantity. LIMIT requires a positive decimal price; MARKET omits price.");
+            case "INVALID_ORDER" -> problem(HttpStatus.BAD_REQUEST, code, "Provide a side and permitted positive share quantity. LIMIT requires a positive decimal price; MARKET omits price.");
+            case "TRADE_ROLE_REQUIRED" -> problem(HttpStatus.FORBIDDEN, code, "Use a trader or company account to place an order.");
             case "ISSUER_SELL_ONLY" -> problem(HttpStatus.FORBIDDEN, code, "A company may only sell shares it issued.");
             case "INSTRUMENT_NOT_FOUND" -> problem(HttpStatus.NOT_FOUND, code, "This instrument does not exist.");
             case "MARKET_CONFIRMATION_REQUIRED" -> problem(HttpStatus.CONFLICT, code, "Confirm the current market quote before executing a partial order.");
@@ -135,8 +138,8 @@ class OrderController {
 
     enum Type { LIMIT, MARKET }
 
-    record Submission(UUID instrumentId, Side side, Type type, Long quantity, String price, Integer expirationDays,
-                      Long confirmedQuantity, String confirmedTotal) {}
-    record Accepted(UUID id, long filledQuantity, String status) {}
+    record Submission(UUID instrumentId, Side side, Type type, BigDecimal quantity, String price, Integer expirationDays,
+                      BigDecimal confirmedQuantity, String confirmedTotal) {}
+    record Accepted(UUID id, BigDecimal filledQuantity, String status) {}
 }
 

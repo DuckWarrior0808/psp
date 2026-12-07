@@ -1,0 +1,2 @@
+ALTER TABLE cash_transfers ADD COLUMN sandbox_reference VARCHAR(100) UNIQUE;
+ALTER TABLE accounts ADD COLUMN system_account BOOLEAN NOT NULL DEFAULT FALSE;

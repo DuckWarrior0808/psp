@@ -1,6 +1,6 @@
 package lt.vu.glamm.server;
 
-import java.math.BigInteger;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -50,7 +50,7 @@ class OrderBookService {
                         String side = rows.getString("side");
                         if (side != null) {
                             var level = new Level(rows.getBigDecimal("limit_price").stripTrailingZeros().toPlainString(),
-                                    rows.getBigDecimal("quantity").toBigIntegerExact());
+                                    rows.getBigDecimal("quantity").stripTrailingZeros());
                             (side.equals("BUY") ? bids : asks).add(level);
                         }
                     } while (rows.next());
@@ -58,7 +58,7 @@ class OrderBookService {
                 });
     }
 
-    record Level(String price, BigInteger quantity) {}
+    record Level(String price, BigDecimal quantity) {}
     record Snapshot(String currency, long revision, String currentPrice, long sharesOutstanding,
                     List<Level> bids, List<Level> asks) {}
 }
