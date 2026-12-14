@@ -93,7 +93,13 @@ final class ExchangeDashboard extends BorderPane {
         refresh.setOnAction(event -> refreshDetails());
         var logout = new Button("Sign out");
         logout.setOnAction(event -> logout(logout));
-        var header = new HBox(12, heading, space, refresh, logout);
+        var role = new Label(switch (accountType) {
+            case "COMPANY" -> "Company";
+            case "ADMIN" -> "Administrator";
+            default -> "Trader";
+        });
+        role.getStyleClass().add("account-role");
+        var header = new HBox(12, heading, role, space, refresh, logout);
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("top-bar");
         setTop(header);
@@ -125,11 +131,16 @@ final class ExchangeDashboard extends BorderPane {
             }));
             catalogPanel.getChildren().add(issue);
         }
-        catalogPanel.setMinWidth(190);
+        catalogPanel.setMinWidth(210);
+        catalogPanel.getStyleClass().add("catalog-panel");
 
         bids.setPlaceholder(new Label("No bids"));
         asks.setPlaceholder(new Label("No asks"));
-        var bookPanel = new HBox(12, section("Bids", bids), section("Asks", asks));
+        var bidPanel = section("Bids", bids);
+        bidPanel.getStyleClass().add("bid-panel");
+        var askPanel = section("Asks", asks);
+        askPanel.getStyleClass().add("ask-panel");
+        var bookPanel = new HBox(12, bidPanel, askPanel);
         bookPanel.getChildren().forEach(node -> HBox.setHgrow(node, Priority.ALWAYS));
         bookPanel.setPadding(new Insets(12));
 
@@ -188,7 +199,9 @@ final class ExchangeDashboard extends BorderPane {
         portfolio.getChildren().forEach(node -> HBox.setHgrow(node, Priority.ALWAYS));
         portfolio.setPadding(new Insets(12));
 
-        selectedName.getStyleClass().add("section-title");
+        selectedName.getStyleClass().add("instrument-title");
+        marketPrice.getStyleClass().add("market-price");
+        marketPrice.managedProperty().bind(marketPrice.textProperty().isNotEmpty());
         var marketTabs = new TabPane(new Tab("Order book", bookPanel), new Tab("VWAP chart", chartPanel), new Tab("Portfolio", portfolio), new Tab("Orders", orders));
         if (companyAccount) {
             listedStocks.setPlaceholder(new Label("No shares issued"));
@@ -224,9 +237,10 @@ final class ExchangeDashboard extends BorderPane {
         marketTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         VBox.setVgrow(marketTabs, Priority.ALWAYS);
         var detail = new VBox(12, selectedName, marketPrice, marketTabs);
-        detail.setPadding(new Insets(12));
+        detail.getStyleClass().add("instrument-panel");
         var split = new SplitPane(catalogPanel, detail);
-        split.setDividerPositions(0.27);
+        split.setDividerPositions(0.25);
+        split.getStyleClass().add("market-workspace");
         setCenter(split);
 
         status.getStyleClass().add("status");

@@ -1,78 +1,191 @@
 .root {
     -fx-font-family: "Segoe UI";
     -fx-font-size: 13px;
-    -fx-background-color: #edf2f7;
-    -fx-text-fill: #17243b;
+    -exchange-canvas: #edf2f7;
+    -exchange-surface: #ffffff;
+    -exchange-subtle: #f3f6fa;
+    -exchange-line: #d7e0eb;
+    -exchange-text: #142641;
+    -exchange-muted: #52657e;
+    -exchange-accent: #1d50a6;
+    -exchange-accent-hover: #153e86;
+    -exchange-accent-text: #1d50a6;
+    -exchange-selection: #dceaff;
+    -exchange-bid: #12664f;
+    -exchange-ask: #a12c43;
+    -fx-background-color: -exchange-canvas;
 }
 
-.card, .top-bar {
-    -fx-background-color: white;
-    -fx-padding: 24px;
+.dark {
+    -exchange-canvas: #101927;
+    -exchange-surface: #1a283a;
+    -exchange-subtle: #22334a;
+    -exchange-line: #3a4d66;
+    -exchange-text: #eef4fc;
+    -exchange-muted: #b6c7dd;
+    -exchange-accent: #245cba;
+    -exchange-accent-hover: #1b4998;
+    -exchange-accent-text: #b0ceff;
+    -exchange-selection: #2b456b;
+    -exchange-bid: #80dbc1;
+    -exchange-ask: #ff9bac;
+    -fx-base: #24354b;
+    -fx-control-inner-background: -exchange-surface;
+    -fx-background-color: -exchange-canvas;
+}
+
+.sign-in-screen {
+    -fx-background-color: linear-gradient(to bottom right, #112541, #253f67);
+}
+
+.card, .top-bar, .catalog-panel, .instrument-panel {
+    -fx-background-color: -exchange-surface;
+    -fx-border-color: -exchange-line;
+}
+
+.card, .catalog-panel, .instrument-panel {
+    -fx-background-radius: 14px;
+    -fx-border-radius: 14px;
 }
 
 .card {
-    -fx-background-radius: 12px;
-    -fx-border-color: #d6e0eb;
-    -fx-border-radius: 12px;
+    -fx-padding: 26px 30px;
 }
 
 .top-bar {
-    -fx-padding: 14px 18px;
+    -fx-padding: 15px 20px;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.label {
+    -fx-text-fill: -exchange-text;
+}
+
+.heading, .instrument-title, .section-title {
+    -fx-font-weight: bold;
 }
 
 .heading {
-    -fx-font-size: 23px;
-    -fx-font-weight: bold;
-    -fx-text-fill: #102645;
+    -fx-font-size: 1.65em;
+}
+
+.instrument-title {
+    -fx-font-size: 1.8em;
 }
 
 .section-title {
-    -fx-font-size: 15px;
+    -fx-font-size: 1.12em;
+}
+
+.account-role {
+    -fx-background-color: -exchange-subtle;
+    -fx-background-radius: 16px;
+    -fx-padding: 4px 10px;
+    -fx-text-fill: -exchange-muted;
+}
+
+.market-price {
+    -fx-text-fill: -exchange-accent-text;
     -fx-font-weight: bold;
-    -fx-text-fill: #102645;
+}
+
+.bid-panel > .section-title { -fx-text-fill: -exchange-bid; }
+.ask-panel > .section-title { -fx-text-fill: -exchange-ask; }
+
+.market-workspace {
+    -fx-background-color: transparent;
+    -fx-padding: 14px;
+}
+
+.market-workspace > .split-pane-divider {
+    -fx-background-color: transparent;
+    -fx-padding: 0 5px;
+}
+
+.instrument-panel {
+    -fx-padding: 14px;
+}
+
+.button, .text-field, .combo-box {
+    -fx-background-radius: 7px;
+    -fx-border-radius: 7px;
+    -fx-border-color: -exchange-line;
+    -fx-text-fill: -exchange-text;
 }
 
 .button {
+    -fx-background-color: -exchange-subtle;
     -fx-cursor: hand;
-    -fx-padding: 7px 12px;
-}
-
-.primary {
-    -fx-background-color: #2154a0;
-    -fx-text-fill: white;
+    -fx-padding: 7px 11px;
     -fx-font-weight: bold;
 }
 
-.primary:hover {
-    -fx-background-color: #183f7a;
+.button:hover { -fx-background-color: -exchange-selection; }
+
+.primary {
+    -fx-background-color: -exchange-accent;
+    -fx-border-color: transparent;
+    -fx-text-fill: white;
 }
+
+.primary:hover { -fx-background-color: -exchange-accent-hover; }
 
 .text-button {
     -fx-background-color: transparent;
-    -fx-text-fill: #2154a0;
-    -fx-padding: 6px 0;
+    -fx-border-color: transparent;
+    -fx-text-fill: -exchange-accent-text;
 }
 
-.status {
-    -fx-text-fill: #334d6b;
+.text-field, .combo-box {
+    -fx-background-color: -exchange-surface;
+    -fx-prompt-text-fill: -exchange-muted;
 }
 
-
-.dark {
-    -fx-base: #2b3c55;
-    -fx-background: #17243b;
-    -fx-control-inner-background: #1d2b41;
-    -fx-background-color: #17243b;
-    -fx-text-fill: #edf2f7;
+.button:focused, .text-field:focused, .combo-box:focused, .list-view:focused {
+    -fx-border-color: -exchange-accent-text;
 }
 
-.dark .top-bar {
-    -fx-background-color: #202f47;
+.list-view {
+    -fx-background-color: -exchange-surface;
+    -fx-background-radius: 7px;
+    -fx-border-radius: 7px;
+    -fx-border-color: -exchange-line;
+    -fx-padding: 3px;
 }
 
-.dark .heading,
-.dark .section-title,
-.dark .status,
-.dark .label {
-    -fx-text-fill: #edf2f7;
+.list-cell:filled {
+    -fx-background-color: -exchange-surface;
+    -fx-text-fill: -exchange-text;
+    -fx-padding: 8px;
 }
+
+.list-cell:filled:hover, .list-cell:filled:selected {
+    -fx-background-color: -exchange-selection;
+}
+
+.list-cell:filled:selected { -fx-font-weight: bold; }
+
+.placeholder .label, .status {
+    -fx-text-fill: -exchange-muted;
+}
+
+.tab-pane > .tab-header-area > .tab-header-background {
+    -fx-background-color: -exchange-subtle;
+    -fx-background-radius: 8px;
+}
+
+.tab-pane .tab {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6px;
+    -fx-padding: 5px 8px;
+}
+
+.tab-pane .tab:selected { -fx-background-color: -exchange-selection; }
+.tab-pane .tab-label { -fx-text-fill: -exchange-text; }
+.tab-pane .tab:selected .tab-label { -fx-font-weight: bold; }
+
+.chart-plot-background { -fx-background-color: -exchange-subtle; }
+.chart-horizontal-grid-lines, .chart-vertical-grid-lines { -fx-stroke: -exchange-line; }
+.axis { -fx-tick-label-fill: -exchange-muted; }
+.default-color0.chart-series-line { -fx-stroke: -exchange-accent-text; }
+.default-color0.chart-line-symbol { -fx-background-color: -exchange-accent-text, -exchange-surface; }

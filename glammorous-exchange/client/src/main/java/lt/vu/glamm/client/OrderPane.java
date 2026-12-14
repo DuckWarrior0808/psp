@@ -72,7 +72,7 @@ final class OrderPane extends VBox {
         status.setWrapText(true);
         var title = new Label("Your orders");
         title.getStyleClass().add("section-title");
-        getChildren().addAll(new HBox(8, side, type, quantity, price, new HBox(4, new Label("Days"), expires), submit), status, title,
+        getChildren().addAll(new javafx.scene.layout.FlowPane(8, 8, side, type, quantity, price, new HBox(4, new Label("Days"), expires), submit), status, title,
                 history, new HBox(8, cancel, more));
         updateButtons();
     }

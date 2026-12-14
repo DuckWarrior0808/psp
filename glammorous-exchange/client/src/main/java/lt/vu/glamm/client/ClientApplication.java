@@ -32,13 +32,21 @@ public class ClientApplication extends Application {
         stage = window;
         stage.setTitle("GLAMMorous Exchange");
         stage.setMinWidth(720);
-        stage.setMinHeight(560);
+        stage.setMinHeight(630);
         showSignIn();
         stage.show();
     }
 
     private void showSignIn() {
-        var email = new TextField();
+        showAccountForm(false, "");
+    }
+
+    private void showAccountForm(boolean creating, String address) {
+        showAccountForm(creating, address, "");
+    }
+
+    private void showAccountForm(boolean creating, String address, String feedback) {
+        var email = new TextField(address);
         email.setPromptText("Email address");
         var name = new TextField();
         name.setPromptText("Full name or company name");
@@ -49,18 +57,19 @@ public class ClientApplication extends Application {
         accountType.getSelectionModel().selectFirst();
         accountType.setMaxWidth(Double.MAX_VALUE);
 
-        var signIn = new Button("Sign in");
-        signIn.getStyleClass().add("primary");
-        signIn.setDefaultButton(true);
-        var register = new Button("Create account");
+        var submit = new Button(creating ? "Create account" : "Sign in");
+        submit.getStyleClass().add("primary");
+        submit.setDefaultButton(true);
+        var switchForm = new Button(creating ? "Back to sign in" : "Create account");
+        switchForm.setOnAction(event -> showAccountForm(!creating, email.getText()));
         var health = new Button("Check server connection");
         health.getStyleClass().add("text-button");
-        var status = new Label();
+        var status = new Label(feedback);
         status.setWrapText(true);
         status.getStyleClass().add("status");
 
-        signIn.setOnAction(event -> accountAction(email, password, signIn, register, status, false, accountType.getValue(), name.getText()));
-        register.setOnAction(event -> accountAction(email, password, signIn, register, status, true, accountType.getValue(), name.getText()));
+        submit.setOnAction(event -> accountAction(email, password, submit, switchForm,
+                status, creating, accountType.getValue(), name.getText()));
         health.setOnAction(event -> {
             health.setDisable(true);
             status.setText("Checking server connection…");
@@ -79,21 +88,36 @@ public class ClientApplication extends Application {
         emailLabel.setLabelFor(email);
         var passwordLabel = new Label("Password");
         passwordLabel.setLabelFor(password);
-        var accountTypeLabel = new Label("Account type for registration");
+        var accountTypeLabel = new Label("Account type");
         accountTypeLabel.setLabelFor(accountType);
-        var card = new VBox(10, heading, emailLabel, email, passwordLabel, password,
-                accountTypeLabel, accountType, name, new HBox(10, signIn, register), health, status);
+        var formTitle = new Label(creating ? "Create account" : "Sign in");
+        formTitle.getStyleClass().add("section-title");
+        var card = new VBox(10, heading, formTitle, emailLabel, email, passwordLabel, password);
+        if (creating) {
+            var nameLabel = new Label();
+            nameLabel.setLabelFor(name);
+            Runnable updateNameLabel = () -> {
+                var label = "COMPANY".equals(accountType.getValue()) ? "Company name" : "Full name";
+                nameLabel.setText(label);
+                name.setPromptText(label);
+            };
+            accountType.setOnAction(event -> updateNameLabel.run());
+            updateNameLabel.run();
+            card.getChildren().addAll(accountTypeLabel, accountType, nameLabel, name);
+        }
+        card.getChildren().addAll(new HBox(10, submit, switchForm), health, status);
         card.getStyleClass().add("card");
         card.setMaxWidth(420);
         card.setMaxHeight(VBox.USE_PREF_SIZE);
         var root = new VBox(card);
+        root.getStyleClass().add("sign-in-screen");
         root.setAlignment(Pos.CENTER);
         root.setPadding(new Insets(24));
         setScene(root, 920, 680);
-        email.requestFocus();
+        (address.isBlank() ? email : password).requestFocus();
     }
 
-    private void accountAction(TextField email, PasswordField password, Button signIn, Button register,
+    private void accountAction(TextField email, PasswordField password, Button submit, Button switchForm,
                                Label status, boolean creating, String accountType, String displayName) {
         String address = email.getText().strip();
         String secret = password.getText();
@@ -108,17 +132,16 @@ public class ClientApplication extends Application {
         var body = creating ? Map.of("email", address, "password", secret, "accountType", accountType,
                 "displayName", displayName.strip())
                 : Map.of("email", address, "password", secret);
-        signIn.setDisable(true);
-        register.setDisable(true);
+        submit.setDisable(true);
+        switchForm.setDisable(true);
         password.clear();
         status.setText(creating ? "Creating account…" : "Signing in…");
 
         complete(api.post(creating ? "/api/v1/accounts" : "/api/v1/sessions", body), response -> {
-            signIn.setDisable(false);
-            register.setDisable(false);
+            submit.setDisable(false);
+            switchForm.setDisable(false);
             if (creating) {
-                status.setText("Account created. Enter your password to sign in.");
-                password.requestFocus();
+                showAccountForm(false, address, "Account created. Enter your password to sign in.");
                 return;
             }
             var dashboard = new ExchangeDashboard(api, response.path("token").stringValue(),
@@ -126,8 +149,8 @@ public class ClientApplication extends Application {
             setScene(dashboard, 1100, 760);
             dashboard.load();
         }, failure -> {
-            signIn.setDisable(false);
-            register.setDisable(false);
+            submit.setDisable(false);
+            switchForm.setDisable(false);
             status.setText(message(failure));
         });
     }
