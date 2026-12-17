@@ -281,7 +281,8 @@ final class ExchangeDashboard extends BorderPane {
             }
             for (var item : response.path("items")) {
                 catalog.getItems().add(new Instrument(item.path("id").stringValue(), item.path("symbol").stringValue(),
-                        item.path("companyName").stringValue(), item.path("currency").stringValue()));
+                        item.path("companyName").stringValue(), item.path("currency").stringValue(),
+                        item.path("referenceProduct").isString() ? item.path("referenceProduct").stringValue() : null));
             }
             catalog.setPlaceholder(new Label(query.isEmpty() ? "No instruments available" : "No matching instruments"));
             cursor = response.path("nextCursor").stringValue();
@@ -324,7 +325,8 @@ final class ExchangeDashboard extends BorderPane {
         if (selected == null) {
             selectedName.setText("Select an instrument");
         } else {
-            selectedName.setText(selected.symbol() + "  ·  " + selected.name());
+            selectedName.setText(selected.symbol() + "  ·  " + selected.name()
+                    + (selected.reference() == null ? "" : "  ·  follows " + selected.reference()));
             fetch(api.get(instrumentPath(selected) + "/order-book", token), response -> {
                 if (request == bookRequest) {
                     showBook(selected, response);
@@ -639,7 +641,7 @@ final class ExchangeDashboard extends BorderPane {
         }
     }
 
-    record Instrument(String id, String symbol, String name, String currency) {
+    record Instrument(String id, String symbol, String name, String currency, String reference) {
         @Override public String toString() { return symbol + "  ·  " + name; }
     }
 }

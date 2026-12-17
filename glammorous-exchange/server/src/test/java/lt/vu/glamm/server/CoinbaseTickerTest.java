@@ -11,6 +11,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -25,49 +27,50 @@ class CoinbaseTickerTest {
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
-    void readsThePriceOfTheFollowedProduct() {
-        assertEquals(Optional.of(new BigDecimal("84231.17")), CoinbaseTicker.parsePrice(json.readTree(BATCH), "BTC-EUR"));
-        assertEquals(Optional.of(new BigDecimal("3120.55")), CoinbaseTicker.parsePrice(json.readTree(BATCH), "ETH-EUR"));
-        assertEquals(Optional.empty(), CoinbaseTicker.parsePrice(json.readTree(BATCH), "SOL-EUR"));
+    void readsThePricesInATickerBatch() {
+        assertEquals(Map.of("BTC-EUR", new BigDecimal("84231.17"), "ETH-EUR", new BigDecimal("3120.55")),
+                CoinbaseTicker.parsePrices(json.readTree(BATCH)));
     }
 
     @Test
     void ignoresHeartbeatsSubscriptionsAndInvalidPrices() {
-        assertEquals(Optional.empty(), CoinbaseTicker.parsePrice(json.readTree("""
+        assertEquals(Map.of(), CoinbaseTicker.parsePrices(json.readTree("""
                 {"channel":"heartbeats","events":[{"current_time":"2026-12-17T20:30:37Z","heartbeat_counter":3}]}
-                """), "BTC-EUR"));
-        assertEquals(Optional.empty(), CoinbaseTicker.parsePrice(json.readTree("""
+                """)));
+        assertEquals(Map.of(), CoinbaseTicker.parsePrices(json.readTree("""
                 {"channel":"subscriptions","events":[{"subscriptions":{"ticker_batch":["BTC-EUR"]}}]}
-                """), "BTC-EUR"));
-        assertEquals(Optional.empty(), CoinbaseTicker.parsePrice(json.readTree("""
+                """)));
+        assertEquals(Map.of(), CoinbaseTicker.parsePrices(json.readTree("""
                 {"channel":"ticker","events":[{"type":"update","tickers":[{"product_id":"BTC-EUR","price":"0"}]}]}
-                """), "BTC-EUR"));
-        assertEquals(Optional.empty(), CoinbaseTicker.parsePrice(json.readTree("""
+                """)));
+        assertEquals(Map.of(), CoinbaseTicker.parsePrices(json.readTree("""
                 {"channel":"ticker","events":[{"type":"update","tickers":[{"product_id":"BTC-EUR","price":12}]}]}
-                """), "BTC-EUR"));
+                """)));
     }
 
     @Test
-    void forgetsThePriceWhenTheFeedGoesQuiet() {
+    void keepsOnlyFollowedProductsAndForgetsQuietOnes() {
         var clock = new MutableClock(Instant.parse("2026-12-17T20:30:00Z"));
-        try (var ticker = new CoinbaseTicker(CoinbaseTicker.PUBLIC_ENDPOINT, "BTC-EUR", json, clock)) {
-            assertTrue(ticker.price().isEmpty());
+        try (var ticker = new CoinbaseTicker(CoinbaseTicker.PUBLIC_ENDPOINT, List.of("BTC-EUR"), json, clock)) {
+            assertTrue(ticker.price("BTC-EUR").isEmpty());
             ticker.accept("not json");
             ticker.accept(BATCH);
-            assertEquals(Optional.of(new BigDecimal("84231.17")), ticker.price());
+            assertEquals(Optional.of(new BigDecimal("84231.17")), ticker.price("BTC-EUR"));
+            assertEquals(Optional.empty(), ticker.price("ETH-EUR"));
 
             clock.advance(Duration.ofSeconds(60));
-            assertTrue(ticker.price().isPresent());
+            assertTrue(ticker.price("BTC-EUR").isPresent());
             clock.advance(Duration.ofSeconds(1));
-            assertTrue(ticker.price().isEmpty());
+            assertTrue(ticker.price("BTC-EUR").isEmpty());
         }
     }
 
     @Test
     void subscribesToTickerBatchesAndHeartbeats() {
-        try (var ticker = new CoinbaseTicker(CoinbaseTicker.PUBLIC_ENDPOINT, "BTC-EUR", json, Clock.systemUTC())) {
+        try (var ticker = new CoinbaseTicker(CoinbaseTicker.PUBLIC_ENDPOINT, List.of("BTC-EUR", "DOGE-EUR"), json,
+                Clock.systemUTC())) {
             assertEquals(json.readTree("""
-                    {"type":"subscribe","channel":"ticker_batch","product_ids":["BTC-EUR"]}
+                    {"type":"subscribe","channel":"ticker_batch","product_ids":["BTC-EUR","DOGE-EUR"]}
                     """), json.readTree(ticker.subscription("ticker_batch")));
             assertEquals(json.readTree("""
                     {"type":"subscribe","channel":"heartbeats"}
@@ -78,16 +81,40 @@ class CoinbaseTickerTest {
     @Test
     void rejectsSomethingThatIsNotAProductId() {
         assertThrows(IllegalArgumentException.class,
-                () -> new CoinbaseTicker(CoinbaseTicker.PUBLIC_ENDPOINT, "btc eur", json, Clock.systemUTC()));
+                () -> new CoinbaseTicker(CoinbaseTicker.PUBLIC_ENDPOINT, List.of("BTC-EUR", "btc eur"), json, Clock.systemUTC()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CoinbaseTicker(CoinbaseTicker.PUBLIC_ENDPOINT, List.of(), json, Clock.systemUTC()));
     }
 
     @Test
-    void repricesOrdersMoreThanHalfAPercentFromTheFollowedPrice() {
+    void repricesSimexOrdersMoreThanHalfAPercentFromTheFollowedPrice() {
         var center = new BigDecimal("10.00");
         assertFalse(MarketSimulator.drifted(new BigDecimal("10.05"), center));
         assertFalse(MarketSimulator.drifted(new BigDecimal("9.95"), center));
         assertTrue(MarketSimulator.drifted(new BigDecimal("10.06"), center));
         assertTrue(MarketSimulator.drifted(new BigDecimal("9.94"), center));
+    }
+
+    @Test
+    void amplifiesTheReferenceMoveForListings() {
+        var offering = new BigDecimal("10");
+        var start = new BigDecimal("100");
+        assertEquals(0, new BigDecimal("10").compareTo(MarketSimulator.listingTarget(offering, start, start, 20)));
+        // A 1% rise becomes 1.01^20, about 22%.
+        assertEquals(new BigDecimal("12.20"),
+                MarketSimulator.round(MarketSimulator.listingTarget(offering, start, new BigDecimal("101"), 20)));
+        assertEquals(new BigDecimal("8.18"),
+                MarketSimulator.round(MarketSimulator.listingTarget(offering, start, new BigDecimal("99"), 20)));
+        // Extreme moves stay between 2% and 50 times the offering price.
+        assertEquals(0, new BigDecimal("0.2").compareTo(MarketSimulator.listingTarget(offering, start, new BigDecimal("50"), 20)));
+        assertEquals(0, new BigDecimal("500").compareTo(MarketSimulator.listingTarget(offering, start, new BigDecimal("200"), 20)));
+    }
+
+    @Test
+    void roundsSmallPricesToFourDecimals() {
+        assertEquals(new BigDecimal("12.35"), MarketSimulator.round(new BigDecimal("12.3456")));
+        assertEquals(new BigDecimal("0.1235"), MarketSimulator.round(new BigDecimal("0.123456")));
+        assertEquals(new BigDecimal("0.0001"), MarketSimulator.round(new BigDecimal("0.00001")));
     }
 
     private static final class MutableClock extends Clock {

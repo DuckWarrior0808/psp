@@ -67,13 +67,14 @@ class InstrumentService {
 
     InstrumentController.Page list(int limit, UUID cursor, String search) {
         var query = jdbc.sql("""
-                SELECT id, symbol, company_name, currency FROM instruments
+                SELECT id, symbol, company_name, currency, reference_product FROM instruments
                 WHERE (CAST(:cursor AS UUID) IS NULL OR id > :cursor)
                   AND (strpos(lower(symbol), lower(:search)) > 0 OR strpos(lower(company_name), lower(:search)) > 0)
                 ORDER BY id LIMIT :limit
                 """).param("cursor", cursor).param("search", search).param("limit", limit + 1);
         var items = query.query((row, index) -> new InstrumentController.Instrument(row.getObject("id", UUID.class),
-                row.getString("symbol"), row.getString("company_name"), row.getString("currency"))).list();
+                row.getString("symbol"), row.getString("company_name"), row.getString("currency"),
+                row.getString("reference_product"))).list();
         if (items.size() <= limit) {
             return new InstrumentController.Page(items, null);
         }
