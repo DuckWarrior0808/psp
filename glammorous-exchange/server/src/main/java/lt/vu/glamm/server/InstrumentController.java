@@ -137,7 +137,7 @@ class InstrumentController {
 
     record Issuance(String symbol, String companyName, String currency, Long initialShareQuantity, String initialPrice) {}
     record IssuedInstrument(UUID id) {}
-    record Instrument(UUID id, String symbol, String companyName, String currency) {}
+    record Instrument(UUID id, String symbol, String companyName, String currency, String referenceProduct) {}
     record Page(List<Instrument> items, UUID nextCursor) {}
 }
 

@@ -92,12 +92,15 @@ class CashService {
                 """).param("account", account).param("amount", amount).update();
     }
 
-    void refillSimulationBalance(UUID account, BigDecimal below, BigDecimal amount) {
+    void refillSimulationBalance(UUID account, String currency, BigDecimal below, BigDecimal amount) {
         jdbc.sql("""
-                UPDATE cash_balances SET available = available + :amount
-                WHERE account_id = :account AND currency = 'EUR' AND available < :below
-                  AND account_id IN (SELECT id FROM accounts WHERE system_account)
-                """).param("account", account).param("below", below).param("amount", amount).update();
+                INSERT INTO cash_balances (account_id, currency, available)
+                SELECT id, :currency, :amount FROM accounts WHERE id = :account AND system_account
+                ON CONFLICT (account_id, currency)
+                DO UPDATE SET available = cash_balances.available + EXCLUDED.available
+                WHERE cash_balances.available < :below
+                """).param("account", account).param("currency", currency).param("below", below)
+                .param("amount", amount).update();
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
