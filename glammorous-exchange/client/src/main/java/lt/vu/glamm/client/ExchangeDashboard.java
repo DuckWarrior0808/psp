@@ -81,11 +81,12 @@ final class ExchangeDashboard extends BorderPane {
         this.signedOut = signedOut;
         this.companyAccount = "COMPANY".equals(accountType);
         this.adminAccount = "ADMIN".equals(accountType);
-        orders = new OrderPane(api, token, this::refreshMarket);
+        orders = new OrderPane(api, token, this::refreshMarket, catalog.getItems(),
+                chosen -> catalog.getSelectionModel().select(chosen));
         marketTools = new MarketToolsPane(api, token);
         reconnect.setOnFinished(event -> connectLive());
 
-        var heading = new Label("GLAMMorous Exchange");
+        var heading = new Label("◆ GLAMMorous Exchange");
         heading.getStyleClass().add("heading");
         var space = new Region();
         HBox.setHgrow(space, Priority.ALWAYS);
@@ -105,6 +106,7 @@ final class ExchangeDashboard extends BorderPane {
         setTop(header);
 
         catalog.setPlaceholder(new Label("No instruments available"));
+        catalog.setCellFactory(list -> new OrderPane.StockCell());
         catalog.getSelectionModel().selectedItemProperty().addListener((observable, old, selected) -> loadInstrument(selected));
         more.setDisable(true);
         more.setOnAction(event -> loadCatalog(cursor));
@@ -135,6 +137,8 @@ final class ExchangeDashboard extends BorderPane {
         catalogPanel.getStyleClass().add("catalog-panel");
 
         bids.setPlaceholder(new Label("No bids"));
+        bids.getStyleClass().add("bid-list");
+        asks.getStyleClass().add("ask-list");
         asks.setPlaceholder(new Label("No asks"));
         var bidPanel = section("Bids", bids);
         bidPanel.getStyleClass().add("bid-panel");
@@ -202,7 +206,7 @@ final class ExchangeDashboard extends BorderPane {
         selectedName.getStyleClass().add("instrument-title");
         marketPrice.getStyleClass().add("market-price");
         marketPrice.managedProperty().bind(marketPrice.textProperty().isNotEmpty());
-        var marketTabs = new TabPane(new Tab("Order book", bookPanel), new Tab("VWAP chart", chartPanel), new Tab("Portfolio", portfolio), new Tab("Orders", orders));
+        var marketTabs = new TabPane(new Tab("Trade", orders), new Tab("Order book", bookPanel), new Tab("VWAP chart", chartPanel), new Tab("Portfolio", portfolio));
         if (companyAccount) {
             listedStocks.setPlaceholder(new Label("No shares issued"));
             var overview = section("Listed stocks", listedStocks);
@@ -220,7 +224,7 @@ final class ExchangeDashboard extends BorderPane {
         if (!adminAccount) {
             marketTabs.getTabs().add(toolsTab);
         } else {
-            marketTabs.getTabs().removeIf(tab -> "Orders".equals(tab.getText()));
+            marketTabs.getTabs().removeIf(tab -> "Trade".equals(tab.getText()));
         }
         if (adminAccount || companyAccount) {
             var review = new ListingReviewPane(api, token, adminAccount);
@@ -310,7 +314,7 @@ final class ExchangeDashboard extends BorderPane {
     }
 
     private void loadInstrument(Instrument selected) {
-        orders.selectInstrument(selected == null ? null : selected.id());
+        orders.selectInstrument(selected);
         marketTools.selectInstrument(selected == null ? null : selected.id());
         syncBookSubscription(selected);
         bids.getItems().clear();
@@ -588,6 +592,7 @@ final class ExchangeDashboard extends BorderPane {
 
     private void showBook(Instrument selected, JsonNode book) {
         String price = book.path("currentPrice").stringValue();
+        orders.showLastPrice(price, selected.currency());
         marketPrice.setText((price == null ? "No trades yet" : "Last trade: " + price + " " + selected.currency())
                 + "  ·  " + book.path("sharesOutstanding").asLong() + " shares issued");
         bids.getItems().clear();
@@ -634,7 +639,7 @@ final class ExchangeDashboard extends BorderPane {
         }
     }
 
-    private record Instrument(String id, String symbol, String name, String currency) {
+    record Instrument(String id, String symbol, String name, String currency) {
         @Override public String toString() { return symbol + "  ·  " + name; }
     }
 }

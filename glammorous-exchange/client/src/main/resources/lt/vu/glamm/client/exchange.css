@@ -1,97 +1,125 @@
+/* ---------- Palette ---------- */
 .root {
     -fx-font-family: "Segoe UI";
     -fx-font-size: 13px;
-    -exchange-canvas: #edf2f7;
+    -exchange-canvas: linear-gradient(to bottom right, #eef1ff, #f6efff 50%, #eafaf6);
     -exchange-surface: #ffffff;
-    -exchange-subtle: #f3f6fa;
-    -exchange-line: #d7e0eb;
-    -exchange-text: #142641;
-    -exchange-muted: #52657e;
-    -exchange-accent: #1d50a6;
-    -exchange-accent-hover: #153e86;
-    -exchange-accent-text: #1d50a6;
-    -exchange-selection: #dceaff;
-    -exchange-bid: #12664f;
-    -exchange-ask: #a12c43;
+    -exchange-subtle: #f3f1fd;
+    -exchange-line: #dcd6f5;
+    -exchange-text: #1d1846;
+    -exchange-muted: #6a6590;
+    -exchange-accent: #6c3cf0;
+    -exchange-accent-2: #d946ef;
+    -exchange-accent-hover: #5427d6;
+    -exchange-accent-text: #6c3cf0;
+    -exchange-selection: #ebe4ff;
+    -exchange-bid: #059669;
+    -exchange-bid-soft: #e3f8f0;
+    -exchange-ask: #e11d48;
+    -exchange-ask-soft: #fde8ee;
+    -exchange-gold: #f59e0b;
     -fx-background-color: -exchange-canvas;
 }
 
 .dark {
-    -exchange-canvas: #101927;
-    -exchange-surface: #1a283a;
-    -exchange-subtle: #22334a;
-    -exchange-line: #3a4d66;
-    -exchange-text: #eef4fc;
-    -exchange-muted: #b6c7dd;
-    -exchange-accent: #245cba;
-    -exchange-accent-hover: #1b4998;
-    -exchange-accent-text: #b0ceff;
-    -exchange-selection: #2b456b;
-    -exchange-bid: #80dbc1;
-    -exchange-ask: #ff9bac;
-    -fx-base: #24354b;
+    -exchange-canvas: linear-gradient(to bottom right, #120f2b, #1b1340 55%, #0d2230);
+    -exchange-surface: #1f1a44;
+    -exchange-subtle: #2a2458;
+    -exchange-line: #3f3779;
+    -exchange-text: #f1eeff;
+    -exchange-muted: #b9b2e6;
+    -exchange-accent: #7c4dff;
+    -exchange-accent-2: #e879f9;
+    -exchange-accent-hover: #6a3af0;
+    -exchange-accent-text: #c4b1ff;
+    -exchange-selection: #3a3080;
+    -exchange-bid: #34d399;
+    -exchange-bid-soft: #173b3a;
+    -exchange-ask: #fb7185;
+    -exchange-ask-soft: #3e1f3d;
+    -fx-base: #2a2458;
     -fx-control-inner-background: -exchange-surface;
     -fx-background-color: -exchange-canvas;
 }
 
+/* ---------- Sign-in ---------- */
 .sign-in-screen {
-    -fx-background-color: linear-gradient(to bottom right, #112541, #253f67);
+    -fx-background-color: linear-gradient(to bottom right, #2b1a7a, #6c3cf0 55%, #d946ef);
 }
 
-.card, .top-bar, .catalog-panel, .instrument-panel {
+/* ---------- Surfaces ---------- */
+.card, .catalog-panel, .instrument-panel, .order-ticket, .order-history {
     -fx-background-color: -exchange-surface;
     -fx-border-color: -exchange-line;
+    -fx-background-radius: 16px;
+    -fx-border-radius: 16px;
+    -fx-effect: dropshadow(gaussian, rgba(76, 45, 180, 0.14), 18, 0.15, 0, 4);
 }
 
-.card, .catalog-panel, .instrument-panel {
-    -fx-background-radius: 14px;
-    -fx-border-radius: 14px;
+.card { -fx-padding: 26px 30px; }
+.instrument-panel { -fx-padding: 16px; }
+.order-ticket, .order-history { -fx-padding: 16px; }
+
+.order-ticket {
+    -fx-border-color: linear-gradient(to bottom, #6c3cf0, #d946ef);
+    -fx-border-width: 2px;
 }
 
-.card {
-    -fx-padding: 26px 30px;
-}
-
+/* ---------- Top bar ---------- */
 .top-bar {
-    -fx-padding: 15px 20px;
-    -fx-border-width: 0 0 1px 0;
+    -fx-padding: 14px 20px;
+    -fx-background-color: linear-gradient(to right, #4f1fd8, #7c3aed 40%, #c026d3 75%, #f43f5e);
+    -fx-effect: dropshadow(gaussian, rgba(79, 31, 216, 0.35), 16, 0.2, 0, 3);
 }
 
-.label {
-    -fx-text-fill: -exchange-text;
+.top-bar .label { -fx-text-fill: white; }
+
+.top-bar .button {
+    -fx-background-color: rgba(255, 255, 255, 0.18);
+    -fx-border-color: rgba(255, 255, 255, 0.45);
+    -fx-text-fill: white;
 }
 
-.heading, .instrument-title, .section-title {
-    -fx-font-weight: bold;
-}
-
-.heading {
-    -fx-font-size: 1.65em;
-}
-
-.instrument-title {
-    -fx-font-size: 1.8em;
-}
-
-.section-title {
-    -fx-font-size: 1.12em;
-}
+.top-bar .button:hover { -fx-background-color: rgba(255, 255, 255, 0.32); }
 
 .account-role {
-    -fx-background-color: -exchange-subtle;
+    -fx-background-color: rgba(255, 255, 255, 0.22);
     -fx-background-radius: 16px;
-    -fx-padding: 4px 10px;
-    -fx-text-fill: -exchange-muted;
-}
-
-.market-price {
-    -fx-text-fill: -exchange-accent-text;
+    -fx-padding: 4px 12px;
     -fx-font-weight: bold;
 }
 
-.bid-panel > .section-title { -fx-text-fill: -exchange-bid; }
-.ask-panel > .section-title { -fx-text-fill: -exchange-ask; }
+/* ---------- Typography ---------- */
+.label { -fx-text-fill: -exchange-text; }
 
+.heading, .instrument-title, .section-title { -fx-font-weight: bold; }
+.heading { -fx-font-size: 1.65em; }
+.instrument-title { -fx-font-size: 1.8em; -fx-text-fill: -exchange-accent-text; }
+.section-title { -fx-font-size: 1.12em; }
+.field-label { -fx-text-fill: -exchange-muted; -fx-font-weight: bold; }
+
+.market-price, .ticket-price {
+    -fx-background-color: linear-gradient(to right, #fff4d6, #ffe7f3);
+    -fx-background-radius: 20px;
+    -fx-padding: 5px 14px;
+    -fx-text-fill: #7a3b00;
+    -fx-font-weight: bold;
+}
+
+.dark .market-price, .dark .ticket-price {
+    -fx-background-color: linear-gradient(to right, #4a3510, #4a1d3e);
+    -fx-text-fill: #ffd98a;
+}
+
+.ticket-estimate {
+    -fx-font-size: 1.1em;
+    -fx-font-weight: bold;
+    -fx-text-fill: -exchange-accent-text;
+}
+
+.placeholder .label, .status { -fx-text-fill: -exchange-muted; }
+
+/* ---------- Workspace ---------- */
 .market-workspace {
     -fx-background-color: transparent;
     -fx-padding: 14px;
@@ -99,36 +127,42 @@
 
 .market-workspace > .split-pane-divider {
     -fx-background-color: transparent;
-    -fx-padding: 0 5px;
+    -fx-padding: 0 6px;
 }
 
-.instrument-panel {
-    -fx-padding: 14px;
-}
-
-.button, .text-field, .combo-box {
-    -fx-background-radius: 7px;
-    -fx-border-radius: 7px;
+/* ---------- Controls ---------- */
+.button, .text-field, .combo-box, .toggle-button {
+    -fx-background-radius: 9px;
+    -fx-border-radius: 9px;
     -fx-border-color: -exchange-line;
     -fx-text-fill: -exchange-text;
 }
 
-.button {
+.button, .toggle-button {
     -fx-background-color: -exchange-subtle;
     -fx-cursor: hand;
-    -fx-padding: 7px 11px;
+    -fx-padding: 7px 13px;
     -fx-font-weight: bold;
 }
 
-.button:hover { -fx-background-color: -exchange-selection; }
+.button:hover, .toggle-button:hover { -fx-background-color: -exchange-selection; }
 
 .primary {
-    -fx-background-color: -exchange-accent;
+    -fx-background-color: linear-gradient(to right, -exchange-accent, -exchange-accent-2);
     -fx-border-color: transparent;
     -fx-text-fill: white;
+    -fx-padding: 9px 16px;
+    -fx-effect: dropshadow(gaussian, rgba(108, 60, 240, 0.35), 10, 0.2, 0, 2);
 }
 
-.primary:hover { -fx-background-color: -exchange-accent-hover; }
+.primary:hover { -fx-background-color: linear-gradient(to right, -exchange-accent-hover, #c026d3); }
+
+.primary.buy-action { -fx-background-color: linear-gradient(to right, #059669, #10b981); -fx-effect: dropshadow(gaussian, rgba(5, 150, 105, 0.35), 10, 0.2, 0, 2); }
+.primary.buy-action:hover { -fx-background-color: linear-gradient(to right, #047857, #059669); }
+.primary.sell-action { -fx-background-color: linear-gradient(to right, #e11d48, #f43f5e); -fx-effect: dropshadow(gaussian, rgba(225, 29, 72, 0.35), 10, 0.2, 0, 2); }
+.primary.sell-action:hover { -fx-background-color: linear-gradient(to right, #be123c, #e11d48); }
+
+.primary:disabled { -fx-opacity: 0.5; }
 
 .text-button {
     -fx-background-color: transparent;
@@ -141,51 +175,92 @@
     -fx-prompt-text-fill: -exchange-muted;
 }
 
-.button:focused, .text-field:focused, .combo-box:focused, .list-view:focused {
-    -fx-border-color: -exchange-accent-text;
+.button:focused, .text-field:focused, .combo-box:focused, .list-view:focused, .toggle-button:focused {
+    -fx-border-color: -exchange-accent;
 }
 
+/* Buy / Sell segmented toggle */
+.side-buy { -fx-background-radius: 9px 0 0 9px; -fx-border-radius: 9px 0 0 9px; }
+.side-sell { -fx-background-radius: 0 9px 9px 0; -fx-border-radius: 0 9px 9px 0; }
+.side-buy:selected { -fx-background-color: linear-gradient(to right, #059669, #10b981); -fx-text-fill: white; -fx-border-color: #059669; }
+.side-sell:selected { -fx-background-color: linear-gradient(to right, #e11d48, #f43f5e); -fx-text-fill: white; -fx-border-color: #e11d48; }
+
+/* Stock picker */
+.stock-picker { -fx-font-size: 1.05em; }
+.stock-symbol {
+    -fx-background-color: linear-gradient(to right, -exchange-accent, -exchange-accent-2);
+    -fx-background-radius: 6px;
+    -fx-padding: 2px 8px;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+.stock-name { -fx-text-fill: -exchange-muted; }
+.list-cell:filled:selected .stock-name { -fx-text-fill: -exchange-text; }
+
+/* ---------- Lists ---------- */
 .list-view {
     -fx-background-color: -exchange-surface;
-    -fx-background-radius: 7px;
-    -fx-border-radius: 7px;
+    -fx-background-radius: 10px;
+    -fx-border-radius: 10px;
     -fx-border-color: -exchange-line;
-    -fx-padding: 3px;
+    -fx-padding: 4px;
 }
 
 .list-cell:filled {
     -fx-background-color: -exchange-surface;
     -fx-text-fill: -exchange-text;
     -fx-padding: 8px;
+    -fx-background-radius: 7px;
 }
 
-.list-cell:filled:hover, .list-cell:filled:selected {
-    -fx-background-color: -exchange-selection;
-}
-
+.list-cell:filled:hover, .list-cell:filled:selected { -fx-background-color: -exchange-selection; }
 .list-cell:filled:selected { -fx-font-weight: bold; }
 
-.placeholder .label, .status {
-    -fx-text-fill: -exchange-muted;
-}
+.bid-list .list-cell:filled { -fx-background-color: -exchange-bid-soft; -fx-text-fill: -exchange-bid; -fx-font-weight: bold; }
+.ask-list .list-cell:filled { -fx-background-color: -exchange-ask-soft; -fx-text-fill: -exchange-ask; -fx-font-weight: bold; }
+.bid-list, .bid-list .list-cell:empty { -fx-border-color: -exchange-bid; }
+.ask-list, .ask-list .list-cell:empty { -fx-border-color: -exchange-ask; }
+.bid-list .list-cell:empty, .ask-list .list-cell:empty { -fx-border-color: transparent; }
 
+.order-buy { -fx-border-color: transparent transparent transparent -exchange-bid; -fx-border-width: 0 0 0 4px; }
+.order-sell { -fx-border-color: transparent transparent transparent -exchange-ask; -fx-border-width: 0 0 0 4px; }
+
+.bid-panel > .section-title { -fx-text-fill: -exchange-bid; }
+.ask-panel > .section-title { -fx-text-fill: -exchange-ask; }
+
+/* ---------- Tabs ---------- */
 .tab-pane > .tab-header-area > .tab-header-background {
     -fx-background-color: -exchange-subtle;
-    -fx-background-radius: 8px;
+    -fx-background-radius: 10px;
 }
+
+.tab-pane > .tab-header-area { -fx-padding: 4px 4px 0 4px; }
 
 .tab-pane .tab {
     -fx-background-color: transparent;
-    -fx-background-radius: 6px;
-    -fx-padding: 5px 8px;
+    -fx-background-radius: 8px;
+    -fx-padding: 6px 12px;
+    -fx-cursor: hand;
 }
 
-.tab-pane .tab:selected { -fx-background-color: -exchange-selection; }
+.tab-pane .tab:hover { -fx-background-color: -exchange-selection; }
+.tab-pane .tab:selected { -fx-background-color: linear-gradient(to right, -exchange-accent, -exchange-accent-2); }
 .tab-pane .tab-label { -fx-text-fill: -exchange-text; }
-.tab-pane .tab:selected .tab-label { -fx-font-weight: bold; }
+.tab-pane .tab:selected .tab-label { -fx-font-weight: bold; -fx-text-fill: white; }
+.tab-pane:focused > .tab-header-area > .headers-region > .tab:selected .focus-indicator { -fx-border-color: transparent; }
 
-.chart-plot-background { -fx-background-color: -exchange-subtle; }
+/* ---------- Chart ---------- */
+.chart-plot-background { -fx-background-color: linear-gradient(to bottom, #f6f2ff, #ffffff); }
+.dark .chart-plot-background { -fx-background-color: linear-gradient(to bottom, #2a2458, #1f1a44); }
 .chart-horizontal-grid-lines, .chart-vertical-grid-lines { -fx-stroke: -exchange-line; }
 .axis { -fx-tick-label-fill: -exchange-muted; }
-.default-color0.chart-series-line { -fx-stroke: -exchange-accent-text; }
-.default-color0.chart-line-symbol { -fx-background-color: -exchange-accent-text, -exchange-surface; }
+.axis-label { -fx-text-fill: -exchange-muted; }
+.default-color0.chart-series-line { -fx-stroke: linear-gradient(to right, #6c3cf0, #d946ef); -fx-stroke-width: 3px; }
+.default-color0.chart-line-symbol { -fx-background-color: #d946ef, white; }
+
+/* ---------- Scrollbars ---------- */
+.scroll-bar { -fx-background-color: transparent; }
+.scroll-bar .thumb { -fx-background-color: -exchange-line; -fx-background-radius: 6px; }
+.scroll-bar .thumb:hover { -fx-background-color: -exchange-accent-text; }
+.scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-padding: 0; }
+.scroll-bar .increment-arrow, .scroll-bar .decrement-arrow { -fx-shape: " "; -fx-padding: 0; }
