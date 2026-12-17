@@ -12,7 +12,7 @@ Return validation and domain errors as `application/problem+json`, with `status`
 
 ## HTTP routes
 
-Paths below are relative to `/api/v1`. Registration accepts `displayName`, `email`, `password` (12 to 128 characters), and `accountType`. Login accepts `email` and `password` and returns `token`, `expiresAt` and `accountType`. Tokens expire after eight hours. Send `Authorization: Bearer <token>` to revoke the current session.
+Paths below are relative to `/api/v1`. Registration accepts `displayName` (up to 20 characters), `email`, `password` (6 to 128 characters), and `accountType`. Login accepts `email` and `password` and returns `token`, `expiresAt` and `accountType`. Tokens expire after eight hours. Send `Authorization: Bearer <token>` to revoke the current session.
 
 | Method and path | Request and successful response | Access |
 | --- | --- | --- |

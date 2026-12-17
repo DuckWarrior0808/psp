@@ -129,6 +129,14 @@ public class ClientApplication extends Application {
             status.setText("Enter your full name or company name.");
             return;
         }
+        if (creating && displayName.strip().length() > 20) {
+            status.setText("The name can be at most 20 characters.");
+            return;
+        }
+        if (creating && secret.length() < 6) {
+            status.setText("The password must be at least 6 characters.");
+            return;
+        }
         var body = creating ? Map.of("email", address, "password", secret, "accountType", accountType,
                 "displayName", displayName.strip())
                 : Map.of("email", address, "password", secret);

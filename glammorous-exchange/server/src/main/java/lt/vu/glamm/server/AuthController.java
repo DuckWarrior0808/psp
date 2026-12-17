@@ -25,11 +25,11 @@ class AuthController {
     @PostMapping("/accounts")
     ResponseEntity<?> register(@RequestBody Registration request) {
         if (!validEmail(request.email()) || !validPassword(request.password())
-                || request.password().length() < 12 || request.accountType() == null || request.displayName() == null
-                || request.accountType() == AccountType.ADMIN || request.displayName().isBlank() || request.displayName().strip().length() > 120
+                || request.password().length() < 6 || request.accountType() == null || request.displayName() == null
+                || request.accountType() == AccountType.ADMIN || request.displayName().isBlank() || request.displayName().strip().length() > 20
                 || request.displayName().codePoints().anyMatch(Character::isISOControl)) {
             return problem(HttpStatus.BAD_REQUEST, "INVALID_REGISTRATION",
-                    "Provide a name, email, password of 12 to 128 characters and a valid account type.");
+                    "Provide a name of up to 20 characters, an email, a password of 6 to 128 characters and a valid account type.");
         }
         var account = auth.register(request.email().strip(), request.password(), request.accountType(), request.displayName().strip());
         if (account == null) {
