@@ -49,7 +49,7 @@ class OrderService {
                         && previous.quantity().compareTo(quantity) == 0 && previous.type().equals(request.type().name())
                         && Objects.equals(previous.expiryDays(), expiryDays)
                         && (market || previous.price().compareTo(price) == 0);
-                return same ? new SubmitResult(previous.id(), previous.filled(), submissionStatus(previous.filled(), quantity, market), null) : new SubmitResult(null, BigDecimal.ZERO, null, "IDEMPOTENCY_CONFLICT");
+                return same ? new SubmitResult(previous.id(), plain(previous.filled()), submissionStatus(previous.filled(), quantity, market), null) : new SubmitResult(null, BigDecimal.ZERO, null, "IDEMPOTENCY_CONFLICT");
             }
         }
 
@@ -111,7 +111,13 @@ class OrderService {
         if (filled.signum() > 0) {
             jdbc.sql("UPDATE exchange_orders SET initial_filled_quantity = ? WHERE id = ?").params(filled, id).update();
         }
-        return new SubmitResult(id, filled, submissionStatus(filled, quantity, market), null);
+        return new SubmitResult(id, plain(filled), submissionStatus(filled, quantity, market), null);
+    }
+
+    // NUMERIC(27,8) columns read back as e.g. 0E-8; return the same plain form as a fresh submission.
+    private static BigDecimal plain(BigDecimal value) {
+        var stripped = value.stripTrailingZeros();
+        return stripped.scale() < 0 ? stripped.setScale(0) : stripped;
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
