@@ -13,7 +13,7 @@ A simulated stock exchange with a JavaFX desktop client and a Spring Boot server
 - Trade history and a VWAP chart with 1-minute, 5-minute, 1-hour and 1-day intervals.
 - Live order book and portfolio updates over WebSocket.
 - Company dashboard with listed shares, market value and 24-hour price change.
-- Optional features: stop-limit orders, price alerts, listing approval by an administrator, Stripe sandbox deposits, fractional quantities and a market simulator. See [Optional features](#optional-features).
+- Optional features: stop-limit orders, price alerts, listing approval by an administrator, Stripe sandbox deposits, fractional quantities and a market simulator that can follow a live Coinbase price. See [Optional features](#optional-features).
 
 [API.md](API.md) describes the HTTP and WebSocket interface between the client and the server.
 
@@ -127,6 +127,7 @@ The default connection is `jdbc:postgresql://localhost:5432/glamm` as `glamm`. S
 - To require administrator approval before listing, set GLAMM_LISTING_APPROVAL_REQUIRED=true and set GLAMM_ADMIN_EMAIL and a password of 12 to 128 characters in GLAMM_ADMIN_PASSWORD before starting the server. An administrator signs in normally and uses **Listing review**. Public registration has no administrator option. Keep the bootstrap password outside the repository.
 - To route deposits through Stripe Sandbox, set GLAMM_PAYMENTS_STRIPE_TEST_KEY to a secret key beginning with sk_test_. No card details are entered in GLAMM. The default deposit flow stays local and simulated.
 - Set GLAMM_SIMULATOR_ENABLED=true to generate demo orders for the dedicated SIMEX instrument. This is disabled by default.
+- To make the simulator follow a real market, also set GLAMM_SIMULATOR_REFERENCE_PRODUCT to a Coinbase product ID such as BTC-EUR. The server reads that product's latest price from Coinbase's public WebSocket every 5 seconds; no API key or account is needed. SIMEX then follows the product's percentage price moves from the last SIMEX trade price, and the simulator places its orders within 0.25% of that price and reprices orders that drift more than 0.5% away. At the SIMEX price of about 10 EUR, a 0.1% move in the followed product is one cent. If no price arrives for a minute, the simulator falls back to random prices until the feed returns. The simulated buyer's cash is refilled with 10,000 EUR whenever it falls below 1,000 EUR, so the simulator keeps trading. Crypto markets trade around the clock, so the price moves during daytime demos too.
 - Set GLAMM_TRADING_FRACTIONAL_ENABLED=true to permit trade quantities of up to eight decimal places. Issuance continues to create whole shares.
 
 ## macOS and Linux launch

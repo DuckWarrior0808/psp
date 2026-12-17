@@ -92,6 +92,14 @@ class CashService {
                 """).param("account", account).param("amount", amount).update();
     }
 
+    void refillSimulationBalance(UUID account, BigDecimal below, BigDecimal amount) {
+        jdbc.sql("""
+                UPDATE cash_balances SET available = available + :amount
+                WHERE account_id = :account AND currency = 'EUR' AND available < :below
+                  AND account_id IN (SELECT id FROM accounts WHERE system_account)
+                """).param("account", account).param("below", below).param("amount", amount).update();
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     CashController.Portfolio portfolio(UUID account) {
         var holdings = jdbc.sql("""
