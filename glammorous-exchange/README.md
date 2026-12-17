@@ -1,11 +1,35 @@
-# GLAMMorous Exchange — implementation starter
+# GLAMMorous Exchange
 
-This is an **initial skeleton**, not a complete stock exchange. The original GLAMM design requires a native desktop client, backend, order matching, stock catalog, portfolio, deposits/withdrawals, and historical price charts.
+A simulated stock exchange with a JavaFX desktop client and a Spring Boot server backed by PostgreSQL. Companies issue and list shares. Traders deposit simulated cash and trade those shares through a price-time priority order book. All money, payments and trades are simulated.
+
+## Features
+
+- Trader and company accounts with registration, sign-in and sign-out. Sessions use signed bearer tokens that expire after eight hours.
+- Share issuance: a company issues shares, and they are listed automatically with a sell order at the initial offering price.
+- Instrument catalog with search by ticker or company name.
+- Limit and market orders with price-time matching. Cash and shares are reserved when an order is placed and settled in the same transaction as the trade. Limit orders expire after 1–90 days. A market order asks for confirmation before a partial fill and cancels the rest.
+- Simulated deposits and withdrawals in EUR or USD, with conversion at ECB reference rates.
+- Portfolio with cash, holdings, cost, market value and unrealized return in the chosen primary currency, plus CSV export.
+- Trade history and a VWAP chart with 1-minute, 5-minute, 1-hour and 1-day intervals.
+- Live order book and portfolio updates over WebSocket.
+- Company dashboard with listed shares, market value and 24-hour price change.
+- Optional features: stop-limit orders, price alerts, listing approval by an administrator, Stripe sandbox deposits, fractional quantities and a market simulator. See [Optional features](#optional-features).
+
+[API.md](API.md) describes the HTTP and WebSocket interface between the client and the server.
+
+## Project structure
+
+| Path | Contents |
+| --- | --- |
+| `server/` | Spring Boot REST and WebSocket server. SQL is written directly with `JdbcClient`, without an ORM. |
+| `server/src/main/resources/db/migration/` | Flyway migrations that create and evolve the PostgreSQL schema. |
+| `server/src/test/` | Integration test that starts an embedded PostgreSQL and exercises the HTTP and WebSocket API. |
+| `client/` | JavaFX desktop client. |
 
 ## Requirements
 
 - Windows with PowerShell 7 and a 64-bit JDK 21 (for example, Eclipse Temurin).
-- Apache Maven 3.10.2 (the version used to verify this starter).
+- Apache Maven 3.10 (verified with 3.10.2 and 3.10.3).
 - VS Code with Extension Pack for Java, Maven for Java, and Spring Boot Extension Pack.
 - Maven resolves Spring Boot 4.2.0 and JavaFX 21.0.5 from the POMs.
 
@@ -31,7 +55,7 @@ Run this from the project root. It builds both modules and runs their tests.
 mvn clean install
 ```
 
-To run only the server tests, use `mvn -pl server test`.
+To run only the server tests, use `mvn -pl server test`. The tests start an embedded PostgreSQL, so they do not need a local database.
 
 ## Start the server and client
 
@@ -80,26 +104,18 @@ mvn -pl server spring-boot:run '-Dspring-boot.run.profiles=postgres'
 
 The default connection is `jdbc:postgresql://localhost:5432/glamm` as `glamm`. Set `GLAMM_DB_URL` and `GLAMM_DB_USER` to override those values. Flyway applies migrations in `server/src/main/resources/db/migration` at startup. The first migration creates the accounts table and enforces case-insensitive email uniqueness. If the connection fails, check that PostgreSQL is running and that the configured login owns the database.
 
-
-
 ## Troubleshooting
 
+- If `git clone` on Windows reports `Filename too long`, run `git config --global core.longpaths true` and clone again, or clone into a short path such as `C:\src`.
 - If PowerShell selects Java 8, run `Get-Command java -All` to find the Oracle Java shim. Put the JDK 21 `bin` directory first in that shell's PATH with `$env:Path = "$env:JAVA_HOME\bin;$env:Path"`. Save that line in your PowerShell profile if the system PATH lists Java 8 first.
 - If `mvn` is missing, check that Maven's `bin` directory is in your user PATH and restart VS Code before opening a fresh terminal.
 - If port 8080 is occupied, identify the process with `Get-NetTCPConnection -LocalPort 8080 -State Listen` and free the port before restarting this backend. The JavaFX client uses port 8080.
 - If the client reports an unavailable server, run the health check above and inspect the server terminal for startup errors.
 - If VS Code uses a different JDK, run **Java: Configure Java Runtime** and select JDK 21. Update any machine-specific paths in `.vscode/settings.json` if you move or reinstall the JDK or Maven.
 
-## Next implementation milestones
-1. Review the [draft HTTP and WebSocket API contract](API.md) against the original assignment.
-2. Extend the PostgreSQL schema as each feature is added. Define transaction boundaries alongside their write operations.
-3. Trader and company registration, login and logout are available in the [HTTP API](API.md) with the postgres profile.
-4. Company stock issuance and catalog listing are available in the HTTP API with the postgres profile.
-5. Limit and market orders support price-time matching and settlement. Market orders request confirmation before partial execution and cancel the remainder. Limit orders expire automatically after 1–90 days.
-6. Simulated deposits, withdrawals and cash balances are available in the HTTP API. The portfolio includes share holdings. Trade history and VWAP are available through the HTTP API. Order-book and portfolio updates are available over WebSocket. The JavaFX client displays the VWAP chart and connects to the API.
+## Design notes
 
-## Design notes / open questions
-- Source specification leaves client-server message format unspecified.
+- The source specification leaves the client-server message format unspecified. This implementation uses JSON over HTTP and WebSocket, as described in [API.md](API.md).
 - Market orders execute immediately and cancel unfilled quantity. The server serializes order writes during settlement.
 - Simulated EUR/USD conversion uses cached ECB reference rates from Frankfurter. Portfolio valuation is shown in the selected primary currency.
 - Trades and cash transfers are simulated.
